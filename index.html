@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="crimson">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>圣夜奇境礼盒 · NOËL MAGIC CUBE</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='50%25' cy='45%25' r='55%25'%3E%3Cstop offset='0%25' stop-color='%23fff6cf'/%3E%3Cstop offset='55%25' stop-color='%23f5c86b'/%3E%3Cstop offset='100%25' stop-color='%23b87922'/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%23190b10'/%3E%3Cpath d='M32 6 L38.5 25.5 L58 32 L38.5 38.5 L32 58 L25.5 38.5 L6 32 L25.5 25.5 Z' fill='url(%23g)'/%3E%3Ccircle cx='32' cy='32' r='3.5' fill='%23fffbe6'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/": "./vendor/three/addons/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- 全屏 3D 渲染舞台 -->
+  <div id="scene-container" aria-label="圣夜奇境礼盒 3D 交互画布">
+    <canvas id="scene-canvas"></canvas>
+  </div>
+
+  <!-- 顶部极简奢华 HUD -->
+  <header class="hud-top hud-layer">
+    <div class="hud-left-col">
+      <section class="glass-card status-panel" aria-live="polite">
+        <div class="brand-row">
+          <span class="brand-star" aria-hidden="true">✦</span>
+          <div class="brand-text">
+            <h1>圣夜奇境礼盒</h1>
+            <span class="brand-sub">NOËL · GESTURE MAGIC</span>
+          </div>
+          <div class="fps-chip" title="实时渲染帧率">
+            <span id="fps-value" class="mono">60</span>
+            <span class="fps-unit">FPS</span>
+          </div>
+        </div>
+
+        <div class="status-row">
+          <div class="status-pill" id="status-pill" data-state="idle">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="status-text">手动体验模式</span>
+          </div>
+          <div class="openness-readout">
+            <span id="openness-percent" class="mono readout-value">0%</span>
+          </div>
+        </div>
+
+        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="openness-progressbar">
+          <div class="progress-fill" id="openness-fill"></div>
+          <div class="progress-glow" id="openness-glow"></div>
+        </div>
+      </section>
+
+      <!-- 一键展开/收起的手势魔法图鉴（默认收起成精致胶囊，不遮挡舞台） -->
+      <div class="gesture-guide-wrap">
+        <button
+          id="btn-gesture-guide"
+          class="glass-action-btn guide-toggle-btn"
+          type="button"
+          aria-expanded="false"
+          aria-controls="gesture-guide-card"
+        >
+          <span class="guide-star" aria-hidden="true">✦</span>
+          <span>手势指南</span>
+          <span class="guide-chevron" aria-hidden="true">▾</span>
+        </button>
+
+        <section id="gesture-guide-card" class="glass-card gesture-guide-card hidden" aria-label="圣诞多手势魔法图鉴">
+          <div class="guide-header">
+            <span class="guide-title">圣夜七大手势魔法</span>
+            <span class="guide-badge">双手支持</span>
+          </div>
+          <ul class="guide-list">
+            <li>
+              <span class="guide-ico" aria-hidden="true">✊🖐️</span>
+              <div class="guide-info">
+                <strong>握拳 / 张掌</strong>
+                <span>礼盒封缄与奇境绽放 · 移掌跟随</span>
+              </div>
+            </li>
+            <li>
+              <span class="guide-ico" aria-hidden="true">✌️</span>
+              <div class="guide-info">
+                <strong>双指上下左右</strong>
+                <span>360° 自由转动礼盒 · 停稳观赏</span>
+              </div>
+            </li>
+            <li>
+              <span class="guide-ico" aria-hidden="true">☝️</span>
+              <div class="guide-info">
+                <strong>食指魔法棒</strong>
+                <span>绘制 3D 星尘尾迹与局部风场</span>
+              </div>
+            </li>
+            <li>
+              <span class="guide-ico" aria-hidden="true">👌</span>
+              <div class="guide-info">
+                <strong>OK 捏合</strong>
+                <span>绽放 3D 圣诞星尘礼花（快捷键 F）</span>
+              </div>
+            </li>
+            <li>
+              <span class="guide-ico" aria-hidden="true">👍</span>
+              <div class="guide-info">
+                <strong>竖大拇指</strong>
+                <span>蓄力切换红金暖夜 / 极光冰雪</span>
+              </div>
+            </li>
+            <li>
+              <span class="guide-ico" aria-hidden="true">👋</span>
+              <div class="guide-info">
+                <strong>左右挥手</strong>
+                <span>暴雪旋风与华丽旋转（快捷键 W）</span>
+              </div>
+            </li>
+            <li>
+              <span class="guide-ico" aria-hidden="true">🙌</span>
+              <div class="guide-info">
+                <strong>双手入镜</strong>
+                <span>拉合全息缩放 · 双掌大张盛典爆发</span>
+              </div>
+            </li>
+          </ul>
+        </section>
+      </div>
+    </div>
+    <div class="hud-actions" role="toolbar" aria-label="场景氛围控制">
+      <button id="btn-theme" class="glass-action-btn" type="button" title="切换圣诞主题配色">
+        <span class="theme-swatch" aria-hidden="true"></span>
+        <span id="btn-theme-label">红金暖夜</span>
+      </button>
+
+      <button id="btn-sound" class="glass-action-btn active" type="button" title="开启或关闭圣诞音乐盒音效 (快捷键 M)" aria-pressed="true">
+        <svg class="action-icon icon-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+        </svg>
+        <svg class="action-icon icon-sound-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+          <line x1="23" y1="9" x2="17" y2="15"></line>
+          <line x1="17" y1="9" x2="23" y2="15"></line>
+        </svg>
+        <span id="btn-sound-label">铃音开</span>
+      </button>
+
+      <button id="btn-immersive" class="glass-action-btn" type="button" title="隐藏全部界面以纯净欣赏 (快捷键 H)">
+        <svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 3H5a2 2 0 0 0-2 2v3"></path>
+          <path d="M21 8V5a2 2 0 0 0-2-2h-3"></path>
+          <path d="M3 16v3a2 2 0 0 0 2 2h3"></path>
+          <path d="M16 21h3a2 2 0 0 0 2-2v-3"></path>
+        </svg>
+        <span>沉浸</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 顶部中央极克制魔法手势触发横幅（自动浮现 1.8s 后淡出） -->
+  <div id="gesture-toast" class="gesture-toast hud-layer" role="status" aria-live="polite" aria-hidden="true">
+    <span id="gesture-toast-icon" class="gesture-toast-icon" aria-hidden="true">✨</span>
+    <span id="gesture-toast-title" class="gesture-toast-title">圣诞星尘礼花</span>
+    <span id="gesture-toast-sub" class="gesture-toast-sub">OK 捏合触发</span>
+  </div>
+
+  <!-- 友好提示横幅（摄像头权限/设备异常提示，不阻塞手动交互） -->
+  <div id="toast-banner" class="toast-banner hidden" role="alert">
+    <div class="toast-icon" aria-hidden="true">✦</div>
+    <div class="toast-body">
+      <div id="toast-title" class="toast-title">提示</div>
+      <div id="toast-message" class="toast-message"></div>
+    </div>
+    <button id="toast-close" class="icon-btn" type="button" aria-label="关闭提示">✕</button>
+  </div>
+  <!-- 底部居中极简黑曜石金边控制坞 -->
+  <footer class="hud-bottom hud-layer">
+    <section class="glass-card control-dock">
+      <div class="dock-primary">
+        <button id="btn-camera" class="btn btn-primary" type="button">
+          <span class="btn-dot" aria-hidden="true"></span>
+          <span id="btn-camera-label">开启摄像头</span>
+        </button>
+
+        <div class="quick-group" role="group" aria-label="快捷开合与特效控制">
+          <button id="btn-close-cube" class="btn btn-ghost" type="button">合拢</button>
+          <button id="btn-open-cube" class="btn btn-ghost" type="button">拆开</button>
+          <button id="btn-firework" class="btn btn-ghost btn-sparkle" type="button" title="绽放 3D 圣诞星尘礼花 (快捷键 F)">✨ 礼花</button>
+          <button id="btn-photos" class="btn btn-ghost btn-photo" type="button" title="管理礼盒六面内壁照片 (快捷键 P)">
+            <span>🖼️ 照片</span>
+            <span id="photo-count-badge" class="photo-count-badge hidden">0</span>
+          </button>
+        </div>
+      </div>
+      <div class="dock-slider">
+        <div class="slider-header">
+          <label for="manual-slider">开合控制</label>
+          <span id="slider-value" class="mono">0%</span>
+        </div>
+        <input
+          id="manual-slider"
+          class="range-input"
+          type="range"
+          min="0"
+          max="100"
+          step="1"
+          value="0"
+          aria-label="礼盒手动开合滑块"
+        />
+      </div>
+
+      <div class="dock-toggles">
+        <label class="toggle-item" title="根据手掌移动与倾斜自动跟随旋转礼盒">
+          <input id="toggle-follow" type="checkbox" checked />
+          <span class="toggle-switch" aria-hidden="true"></span>
+          <span class="toggle-label">手势跟随旋转</span>
+        </label>
+
+        <label class="toggle-item" title="显示或隐藏右下角摄像头与 21 点手部骨骼小窗">
+          <input id="toggle-pip" type="checkbox" checked />
+          <span class="toggle-switch" aria-hidden="true"></span>
+          <span class="toggle-label">摄像头小窗</span>
+        </label>
+      </div>
+    </section>
+
+    <div class="micro-hint" aria-hidden="true">
+      拖拽旋转 · 滚轮缩放 · 双击重置 · 空格开合 · F 礼花 · W 旋风 · P 照片 · H 沉浸 · M 音效
+    </div>
+  </footer>
+
+  <!-- 右下角摄像头 & 21 点手部骨骼预览小窗 -->
+  <aside id="pip-panel" class="glass-card pip-panel hud-layer hidden" aria-label="手部追踪摄像头小窗">
+    <div class="pip-header">
+      <div class="pip-title">
+        <span class="pip-live-dot" aria-hidden="true"></span>
+        <span>手势追踪</span>
+        <span id="delegate-badge" class="delegate-badge mono">--</span>
+      </div>
+      <button id="btn-pip-hide" class="pip-collapse-btn" type="button" title="隐藏小窗">隐藏</button>
+    </div>
+    <div class="pip-stage">
+      <video id="camera-video" autoplay playsinline muted></video>
+      <canvas id="skeleton-canvas"></canvas>
+      <div id="pip-overlay-msg" class="pip-overlay-msg">等待检测到手部…</div>
+    </div>
+  </aside>
+
+  <!-- 小窗折叠后的快捷恢复胶囊 -->
+  <button id="btn-pip-restore" class="glass-action-btn pip-restore-btn hud-layer hidden" type="button">
+    <span class="pip-live-dot" aria-hidden="true"></span>
+    <span>展开手势画面</span>
+  </button>
+
+  <!-- 沉浸模式退出按钮（仅沉浸模式下右下角极淡显示） -->
+  <button id="btn-immersive-exit" class="immersive-exit-btn hidden" type="button" title="退出沉浸模式 (快捷键 H)" aria-label="退出沉浸模式">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 14h6v6"></path>
+      <path d="M20 10h-6V4"></path>
+      <path d="M14 10l7-7"></path>
+      <path d="M3 21l7-7"></path>
+    </svg>
+  </button>
+
+  <!-- 六面 3D 鎏金相框画廊 · 本地照片管理弹窗 -->
+  <div id="photo-modal" class="photo-modal hidden" role="dialog" aria-modal="true" aria-labelledby="photo-modal-title">
+    <div id="photo-modal-backdrop" class="photo-modal-backdrop"></div>
+    <section class="glass-card photo-modal-card">
+      <header class="photo-modal-header">
+        <div class="photo-modal-title-wrap">
+          <h2 id="photo-modal-title">✦ 六面鎏金相框画廊</h2>
+          <p class="photo-modal-sub">100% 本地保存，绝不上传服务器 · 支持直接拖拽照片到窗口，或放入项目 <code>photos/</code> 文件夹</p>
+        </div>
+        <button id="btn-photo-modal-close" class="icon-btn photo-close-btn" type="button" aria-label="关闭照片管理">✕</button>
+      </header>
+
+      <div class="photo-toolbar">
+        <button id="btn-photo-import-all" class="btn btn-primary" type="button">
+          <span>＋ 一键多选导入（最多 6 张）</span>
+        </button>
+
+        <div class="fit-segment" role="group" aria-label="照片适配模式">
+          <button id="btn-fit-cover" class="fit-seg-btn active" type="button" data-fit="cover" title="智能居中裁切铺满相框">满框裁切</button>
+          <button id="btn-fit-contain" class="fit-seg-btn" type="button" data-fit="contain" title="完整保留全图不裁切，衬以柔焦底">完整留白</button>
+        </div>
+
+        <button id="btn-photo-clear-all" class="btn btn-ghost photo-clear-all-btn" type="button">清空自定义照片</button>
+      </div>
+
+      <div id="photo-slots-grid" class="photo-slots-grid" aria-label="礼盒六面相框槽位"></div>
+
+      <footer class="photo-modal-footer">
+        <span>优先级：网页自定义照片 &gt; <code>photos/</code> 文件夹照片 &gt; 默认圣诞插画卡</span>
+        <span class="photo-footer-tip">拆开礼盒后用 ✌️ 双指或鼠标拖拽即可 360° 细赏六面照片</span>
+      </footer>
+    </section>
+    <input id="photo-input-multi" type="file" accept="image/*" multiple class="hidden" />
+    <input id="photo-input-single" type="file" accept="image/*" class="hidden" />
+  </div>
+
+  <!-- 全局拖拽照片金色虚线浮层 -->
+  <div id="photo-drop-overlay" class="photo-drop-overlay hidden" aria-hidden="true">
+    <div class="photo-drop-box">
+      <div class="photo-drop-star">✦</div>
+      <div class="photo-drop-title">松手将照片装裱进圣夜礼盒</div>
+      <div class="photo-drop-sub">支持同时拖入 1~6 张图片 · 自动按空位贴入六面 3D 鎏金相框</div>
+    </div>
+  </div>
+  <!-- file:// 协议误打开拦截提示（普通内联脚本，确保模块被拦截时依然生效） -->
+  <div id="file-protocol-guard" class="protocol-guard hidden" role="dialog" aria-modal="true" aria-labelledby="guard-title">
+    <div class="glass-card guard-card">
+      <div class="guard-badge">需要本地服务启动</div>
+      <h2 id="guard-title">请双击「启动体验.bat」开启圣夜奇境礼盒</h2>
+      <p>
+        当前页面正通过本地文件协议（<code>file://</code>）直接打开。由于现代浏览器安全限制，直接双击 <code>index.html</code> 无法加载原生 ES 模块、Three.js 后处理模块、MediaPipe WASM 引擎与摄像头权限。
+      </p>
+      <div class="guard-steps">
+        <div class="guard-step">
+          <span class="step-num">1</span>
+          <span>返回项目目录 <code>hand-cube-demo</code></span>
+        </div>
+        <div class="guard-step">
+          <span class="step-num">2</span>
+          <span>双击运行 <strong>启动体验.bat</strong>（需已安装 Node.js）</span>
+        </div>
+        <div class="guard-step">
+          <span class="step-num">3</span>
+          <span>浏览器将自动打开 <code>http://localhost:5179</code> 即可完整体验</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      if (window.location.protocol === 'file:') {
+        var guard = document.getElementById('file-protocol-guard');
+        if (guard) guard.classList.remove('hidden');
+      }
+    })();
+  </script>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
