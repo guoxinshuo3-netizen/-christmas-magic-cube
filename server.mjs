@@ -118,7 +118,7 @@ function handlePhotosApi(req, res) {
       .slice(0, 6)
       .map((name) => ({
         name,
-        url: `/photos/${encodeURIComponent(name)}`,
+        url: `./photos/${encodeURIComponent(name)}`,
       }));
 
     sendJson(req, res, 200, { files });

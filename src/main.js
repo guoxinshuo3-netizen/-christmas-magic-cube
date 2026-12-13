@@ -74,9 +74,6 @@ function initApp() {
     toastClose: document.getElementById('toast-close'),
   };
 
-  const cubeScene = new CubeScene(els.canvas);
-  const soundFX = new ChristmasSoundFX();
-
   const state = {
     cameraRunning: false,
     cameraBusy: false,
@@ -95,31 +92,8 @@ function initApp() {
     lastWandSoundPos: null,
   };
 
-  const photoStore = new LocalPhotoStore();
-  const photoSlots = PHOTO_FACE_LABELS.map((label, index) => ({
-    index,
-    label,
-    customBlob: null,
-    customName: '',
-    folderUrl: null,
-    folderName: '',
-    caption: '',
-    previewUrl: null,
-  }));
-  const defaultCardPreviews = Array(6).fill(null);
-  const captionTimers = Array(6).fill(0);
-  const slotCardRefs = [];
-  let pendingSingleSlot = null;
-  let dragDepth = 0;
   let toastTimer = 0;
   let gestureToastTimer = 0;
-
-  // 在用户首次点击任意按钮/滑块时安全解锁 Web Audio（遵守浏览器自动播放策略）
-  function ensureAudioUnlocked() {
-    if (soundFX.isEnabled()) {
-      soundFX.unlock();
-    }
-  }
 
   function showToast(title, message, autoHideMs = 7000) {
     els.toastTitle.textContent = title;
@@ -141,6 +115,54 @@ function initApp() {
     }
   }
 
+  function updateStatusPill(pillState, text) {
+    const key = `${pillState}|${text}`;
+    if (state.lastStatusKey === key) return;
+    state.lastStatusKey = key;
+    els.statusPill.dataset.state = pillState;
+    els.statusText.textContent = text;
+  }
+
+  els.toastClose?.addEventListener('click', hideToast);
+
+  let cubeScene;
+  try {
+    cubeScene = new CubeScene(els.canvas);
+  } catch (err) {
+    console.error('[Main] 3D 礼盒 WebGL 初始化失败：', err);
+    updateStatusPill('error', '3D 渲染初始化失败');
+    showToast(
+      '3D 礼盒初始化失败',
+      `当前浏览器或显卡环境未能启动 WebGL 渲染（${err?.message || 'WebGL 初始化异常'}）。请尝试使用最新版 Chrome / Edge / Safari 浏览器，或检查浏览器是否已开启「硬件加速」。`,
+      0
+    );
+    return;
+  }
+  const soundFX = new ChristmasSoundFX();
+
+  const photoStore = new LocalPhotoStore();
+  const photoSlots = PHOTO_FACE_LABELS.map((label, index) => ({
+    index,
+    label,
+    customBlob: null,
+    customName: '',
+    folderUrl: null,
+    folderName: '',
+    caption: '',
+    previewUrl: null,
+  }));
+  const defaultCardPreviews = Array(6).fill(null);
+  const captionTimers = Array(6).fill(0);
+  const slotCardRefs = [];
+  let pendingSingleSlot = null;
+  let dragDepth = 0;
+
+  // 在用户首次点击任意按钮/滑块时安全解锁 Web Audio（遵守浏览器自动播放策略）
+  function ensureAudioUnlocked() {
+    if (soundFX.isEnabled()) {
+      soundFX.unlock();
+    }
+  }
   /**
    * 顶部中央极克制魔法手势触发横幅（浮现 1.8s 后优雅淡出）
    */
@@ -198,14 +220,6 @@ function initApp() {
       title: '摄像头或手势模型初始化失败',
       message: `${err?.message || '未知错误'}。您仍可通过下方滑块、鼠标拖拽与 F/W 快捷键体验圣夜奇境礼盒。`,
     };
-  }
-
-  function updateStatusPill(pillState, text) {
-    const key = `${pillState}|${text}`;
-    if (state.lastStatusKey === key) return;
-    state.lastStatusKey = key;
-    els.statusPill.dataset.state = pillState;
-    els.statusText.textContent = text;
   }
 
   function syncPipVisibility() {
@@ -481,7 +495,6 @@ function initApp() {
 
   // 事件绑定
   els.btnCamera.addEventListener('click', toggleCamera);
-  els.toastClose.addEventListener('click', hideToast);
 
   els.btnGestureGuide.addEventListener('click', () => {
     setGuideOpen(!state.guideOpen);
@@ -882,18 +895,65 @@ function initApp() {
     showGestureToast('🖼️', normalized === 'contain' ? '已切换：完整留白' : '已切换：满框裁切', '全部六面相框已实时重绘');
   }
 
+  function normalizeFolderPhotoEntries(rawFiles) {
+    if (!Array.isArray(rawFiles)) return [];
+    const normalized = [];
+    for (const item of rawFiles) {
+      if (normalized.length >= photoSlots.length) break;
+      if (typeof item === 'string') {
+        const trimmed = item.trim();
+        if (!trimmed) continue;
+        const isDirectUrl = /^(?:\.\/|\/|https?:\/\/|data:)/i.test(trimmed);
+        const encodedPath = trimmed
+          .replace(/^photos[/\\]+/i, '')
+          .split(/[/\\]+/)
+          .filter(Boolean)
+          .map((seg) => encodeURIComponent(seg))
+          .join('/');
+        const url = isDirectUrl ? trimmed : `./photos/${encodedPath}`;
+        normalized.push({ name: trimmed, url });
+      } else if (item && typeof item === 'object') {
+        if (typeof item.url === 'string' && item.url.trim()) {
+          normalized.push({ name: String(item.name || ''), url: item.url.trim() });
+        } else if (typeof item.name === 'string' && item.name.trim()) {
+          const name = item.name.trim();
+          normalized.push({ name, url: `./photos/${encodeURIComponent(name)}` });
+        }
+      }
+    }
+    return normalized;
+  }
+
+  async function fetchPreloadedFolderPhotos() {
+    const tryFetchJsonList = async (endpoint) => {
+      try {
+        const resp = await fetch(endpoint, { cache: 'no-store' });
+        if (!resp.ok) return null;
+        const data = await resp.json();
+        if (!data || !Array.isArray(data.files)) return null;
+        return normalizeFolderPhotoEntries(data.files);
+      } catch {
+        return null;
+      }
+    };
+
+    // 优先请求本地 server.mjs 的 /api/photos；纯静态托管（腾讯云 / GitHub Pages）下自动回退 ./photos/manifest.json
+    const apiFiles = await tryFetchJsonList('./api/photos');
+    if (apiFiles !== null) return apiFiles;
+
+    const manifestFiles = await tryFetchJsonList('./photos/manifest.json');
+    return manifestFiles || [];
+  }
+
   async function initPhotoGallery() {
     await photoStore.init();
-    const [storedSlots, savedFitMode, folderResp] = await Promise.all([
+    const [storedSlots, savedFitMode, folderFiles] = await Promise.all([
       photoStore.getAllSlots(),
       photoStore.getFitMode(),
-      fetch('/api/photos', { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : { files: [] }))
-        .catch(() => ({ files: [] })),
+      fetchPreloadedFolderPhotos(),
     ]);
 
     state.photoFitMode = savedFitMode;
-    const folderFiles = Array.isArray(folderResp?.files) ? folderResp.files : [];
     const facesToApply = [];
 
     for (let i = 0; i < photoSlots.length; i++) {

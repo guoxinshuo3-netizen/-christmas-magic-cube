@@ -341,7 +341,10 @@ export class CubeScene {
     // 视角轨道参数（精致展示视角：略微俯视 3/4 展现顶面立体蝴蝶结与正面雪花徽章）
     this.defaultYaw = 0.56;
     this.defaultPitch = 0.34;
-    this.defaultDistance = 5.95;
+    this.baseDesktopDistance = 5.95;
+    this.minDistance = 3.6;
+    this.defaultDistance = this._computeResponsiveDefaultDistance(window.innerWidth, window.innerHeight);
+    this.maxDistance = this._computeMaxDistance(this.defaultDistance);
 
     this.targetYaw = this.defaultYaw;
     this.currentYaw = this.defaultYaw;
@@ -350,7 +353,6 @@ export class CubeScene {
     this.targetDistance = this.defaultDistance;
     this.currentDistance = this.defaultDistance;
     this.baseZoomDistance = this.defaultDistance;
-
     // 手势跟随旋转与双手全息缩放参数
     this.handFollowEnabled = true;
     this.handTrackingActive = false;
@@ -397,12 +399,14 @@ export class CubeScene {
     this._fwHit = new THREE.Vector3();
     this._burstTimers = [];
 
-    // 指针拖拽状态
+    // 指针拖拽与双指捏合缩放状态
+    this.activePointers = new Map();
     this.isDragging = false;
+    this.isPinching = false;
+    this.lastPinchDistance = 0;
     this.lastPointerX = 0;
     this.lastPointerY = 0;
     this.idlePauseUntil = 0;
-
     this.elapsed = 0;
     this.faces = [];
     this.faceAnchors = [];
@@ -440,20 +444,60 @@ export class CubeScene {
     this._initLighting();
     this._initAtmosphere();
     this._initGiftBoxAssembly();
+    const initDpr = this._getRenderPixelRatio();
+    this.diorama.setPixelRatio(initDpr);
+    this.atmosphere.setPixelRatio(initDpr);
+    this.fireworks.setPixelRatio(initDpr);
+    this.magicWand.setPixelRatio(initDpr);
     this._initInteraction();
     this._applyThemeVisuals(0);
   }
 
+  _isMobileDevice() {
+    const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    return coarse || Math.min(window.innerWidth || 0, window.innerHeight || 0) <= 768;
+  }
+
+  _getRenderPixelRatio() {
+    const maxDpr = this._isMobileDevice() ? 1.5 : 2;
+    return Math.min(window.devicePixelRatio || 1, maxDpr);
+  }
+
+  _computeResponsiveDefaultDistance(w = window.innerWidth, h = window.innerHeight) {
+    const safeW = Math.max(w || 1, 1);
+    const safeH = Math.max(h || 1, 1);
+    const aspect = safeW / safeH;
+    if (aspect >= 1) {
+      return this.baseDesktopDistance;
+    }
+    // 竖屏下按视口宽高比适度拉远镜头，确保拆开 6 个面时依然完整优雅地留在视野内
+    const portraitBoost = 1 + (1 / Math.max(aspect, 0.45) - 1) * 0.82;
+    return THREE.MathUtils.clamp(this.baseDesktopDistance * portraitBoost, this.baseDesktopDistance, 12.2);
+  }
+
+  _computeMaxDistance(defaultDistance = this.defaultDistance) {
+    return Math.max(10.6, defaultDistance * 1.45);
+  }
+
+  _getPinchDistance() {
+    if (this.activePointers.size < 2) return 0;
+    const iter = this.activePointers.values();
+    const p1 = iter.next().value;
+    const p2 = iter.next().value;
+    return Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  }
+
   _initRendererAndComposer() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(window.innerWidth || 1, 1);
+    const h = Math.max(window.innerHeight || 1, 1);
+    const isMobile = this._isMobileDevice();
+    const dpr = this._getRenderPixelRatio();
 
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
       antialias: true,
       alpha: false,
-      powerPreference: 'high-performance',
+      powerPreference: isMobile ? 'default' : 'high-performance',
     });
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
@@ -465,37 +509,74 @@ export class CubeScene {
     this.scene.background = new THREE.Color(0x050811);
     this.scene.fog = new THREE.FogExp2(0x060914, 0.022);
 
-    // 定制圣诞暖金 + 冷月光影棚 PBR 环境反射贴图（PMREMGenerator）
-    this.envRenderTarget = createChristmasStudioEnv(this.renderer);
-    this.scene.environment = this.envRenderTarget.texture;
-    this.scene.environmentIntensity = 0.92;
+    // 定制圣诞暖金 + 冷月光影棚 PBR 环境反射贴图（PMREMGenerator，异常时自动降级跳过）
+    this.envRenderTarget = null;
+    try {
+      this.envRenderTarget = createChristmasStudioEnv(this.renderer);
+      this.scene.environment = this.envRenderTarget.texture;
+      this.scene.environmentIntensity = 0.92;
+    } catch (envErr) {
+      console.warn('[CubeScene] 环境反射贴图初始化失败，已降级为直接光照渲染：', envErr);
+    }
+
     this.camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 100);
     this._updateCameraPosition();
 
-    // 电影级后处理管线：MSAA HalfFloat RenderTarget + RenderPass + UnrealBloomPass + OutputPass
-    const rtSamples = this.renderer.capabilities.isWebGL2 ? 4 : 0;
-    const renderTarget = new THREE.WebGLRenderTarget(
-      Math.max(1, Math.floor(w * dpr)),
-      Math.max(1, Math.floor(h * dpr)),
-      {
-        type: THREE.HalfFloatType,
-        samples: rtSamples,
-      }
-    );
+    // 电影级后处理管线：移动端自动收敛 samples: 0 与 dpr <= 1.5；异常或不支持时自动降级为直接渲染
+    this.composer = null;
+    this.renderPass = null;
+    this.bloomPass = null;
+    this.outputPass = null;
+    this.usePostProcessing = false;
 
-    this.composer = new EffectComposer(this.renderer, renderTarget);
-    this.composer.setPixelRatio(dpr);
-    this.composer.setSize(w, h);
+    let renderTarget = null;
+    try {
+      const isWebGL2 = this.renderer.capabilities.isWebGL2;
+      const rtSamples = !isMobile && isWebGL2 ? 4 : 0;
+      const supportsHalfFloatRT = isWebGL2
+        ? this.renderer.extensions.has('EXT_color_buffer_float') ||
+          this.renderer.extensions.has('EXT_color_buffer_half_float')
+        : this.renderer.extensions.has('EXT_color_buffer_half_float');
+      const rtType = supportsHalfFloatRT ? THREE.HalfFloatType : THREE.UnsignedByteType;
 
-    this.renderPass = new RenderPass(this.scene, this.camera);
-    this.composer.addPass(this.renderPass);
+      renderTarget = new THREE.WebGLRenderTarget(
+        Math.max(1, Math.floor(w * dpr)),
+        Math.max(1, Math.floor(h * dpr)),
+        {
+          type: rtType,
+          samples: rtSamples,
+        }
+      );
 
-    // 精选 Bloom 参数：阈值 0.96 确保圣诞树身、雪裙、金属丝带与六面照片绝不泛白糊光，仅高亮星心与礼花绽放精致辉光
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.30, 0.46, 0.96);
-    this.composer.addPass(this.bloomPass);
+      const composer = new EffectComposer(this.renderer, renderTarget);
+      composer.setPixelRatio(dpr);
+      composer.setSize(w, h);
 
-    this.outputPass = new OutputPass();
-    this.composer.addPass(this.outputPass);
+      const renderPass = new RenderPass(this.scene, this.camera);
+      composer.addPass(renderPass);
+
+      // 精选 Bloom 参数：阈值 0.96 确保圣诞树身、雪裙、金属丝带与六面照片绝不泛白糊光，仅高亮星心与礼花绽放精致辉光
+      const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.30, 0.46, 0.96);
+      composer.addPass(bloomPass);
+
+      const outputPass = new OutputPass();
+      composer.addPass(outputPass);
+
+      this.composer = composer;
+      this.renderPass = renderPass;
+      this.bloomPass = bloomPass;
+      this.outputPass = outputPass;
+      this.usePostProcessing = true;
+    } catch (postErr) {
+      console.warn('[CubeScene] 后处理管线初始化失败，已自动降级为原生直接渲染：', postErr);
+      renderTarget?.dispose();
+      this.composer?.dispose();
+      this.composer = null;
+      this.renderPass = null;
+      this.bloomPass = null;
+      this.outputPass = null;
+      this.usePostProcessing = false;
+    }
   }
 
   _initLighting() {
@@ -818,14 +899,51 @@ export class CubeScene {
   _initInteraction() {
     this._onPointerDown = (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
-      this.isDragging = true;
-      this.lastPointerX = e.clientX;
-      this.lastPointerY = e.clientY;
-      this.canvas.classList.add('dragging');
-      this.canvas.setPointerCapture?.(e.pointerId);
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try {
+        this.canvas.setPointerCapture?.(e.pointerId);
+      } catch {
+        // 忽略部分移动浏览器对合成事件捕获抛出的异常
+      }
+
+      if (this.activePointers.size === 1) {
+        this.isDragging = true;
+        this.isPinching = false;
+        this.lastPinchDistance = 0;
+        this.lastPointerX = e.clientX;
+        this.lastPointerY = e.clientY;
+        this.canvas.classList.add('dragging');
+      } else if (this.activePointers.size >= 2) {
+        this.isPinching = true;
+        this.isDragging = false;
+        this.canvas.classList.remove('dragging');
+        this.lastPinchDistance = this._getPinchDistance();
+      }
     };
 
     this._onPointerMove = (e) => {
+      if (!this.activePointers.has(e.pointerId)) return;
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (this.activePointers.size >= 2) {
+        const nextDist = this._getPinchDistance();
+        if (this.lastPinchDistance > 0 && nextDist > 0) {
+          const rawScale = this.lastPinchDistance / nextDist;
+          const safeScale = THREE.MathUtils.clamp(rawScale, 0.82, 1.22);
+          this.targetDistance = THREE.MathUtils.clamp(
+            this.targetDistance * safeScale,
+            this.minDistance,
+            this.maxDistance
+          );
+          this.baseZoomDistance = this.targetDistance;
+          this.idlePauseUntil = performance.now() + 2600;
+        }
+        this.lastPinchDistance = nextDist;
+        this.isPinching = true;
+        this.isDragging = false;
+        return;
+      }
+
       if (!this.isDragging) return;
       const dx = e.clientX - this.lastPointerX;
       const dy = e.clientY - this.lastPointerY;
@@ -838,16 +956,38 @@ export class CubeScene {
     };
 
     this._onPointerUp = (e) => {
-      if (!this.isDragging) return;
-      this.isDragging = false;
-      this.canvas.classList.remove('dragging');
-      this.canvas.releasePointerCapture?.(e.pointerId);
+      if (!this.activePointers.has(e.pointerId)) return;
+      this.activePointers.delete(e.pointerId);
+      try {
+        this.canvas.releasePointerCapture?.(e.pointerId);
+      } catch {
+        // 忽略已自动释放的指针捕获
+      }
+
+      if (this.activePointers.size >= 2) {
+        this.isPinching = true;
+        this.isDragging = false;
+        this.lastPinchDistance = this._getPinchDistance();
+      } else if (this.activePointers.size === 1) {
+        const remaining = this.activePointers.values().next().value;
+        this.isPinching = false;
+        this.lastPinchDistance = 0;
+        this.isDragging = true;
+        this.lastPointerX = remaining.x;
+        this.lastPointerY = remaining.y;
+        this.canvas.classList.add('dragging');
+      } else {
+        this.isPinching = false;
+        this.lastPinchDistance = 0;
+        this.isDragging = false;
+        this.canvas.classList.remove('dragging');
+      }
     };
 
     this._onWheel = (e) => {
       e.preventDefault();
       const delta = Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 120) * 0.0046;
-      this.targetDistance = THREE.MathUtils.clamp(this.targetDistance + delta, 3.6, 10.6);
+      this.targetDistance = THREE.MathUtils.clamp(this.targetDistance + delta, this.minDistance, this.maxDistance);
       this.baseZoomDistance = this.targetDistance;
     };
 
@@ -859,14 +999,26 @@ export class CubeScene {
       const w = window.innerWidth;
       const h = window.innerHeight;
       if (w < 1 || h < 1) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = this._getRenderPixelRatio();
+      const prevDefault = this.defaultDistance || this.baseDesktopDistance;
+      const nextDefault = this._computeResponsiveDefaultDistance(w, h);
+      this.defaultDistance = nextDefault;
+      this.maxDistance = this._computeMaxDistance(nextDefault);
+      if (Math.abs(nextDefault - prevDefault) > 0.01) {
+        const ratio = nextDefault / prevDefault;
+        this.baseZoomDistance = THREE.MathUtils.clamp(this.baseZoomDistance * ratio, this.minDistance, this.maxDistance);
+        this.targetDistance = THREE.MathUtils.clamp(this.targetDistance * ratio, this.minDistance, this.maxDistance);
+      }
+
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
       this.renderer.setPixelRatio(dpr);
       this.renderer.setSize(w, h, false);
-      this.composer.setPixelRatio(dpr);
-      this.composer.setSize(w, h);
-      this.bloomPass.resolution.set(w, h);
+      if (this.usePostProcessing && this.composer) {
+        this.composer.setPixelRatio(dpr);
+        this.composer.setSize(w, h);
+        this.bloomPass?.resolution.set(w, h);
+      }
       this.diorama.setPixelRatio(dpr);
       this.atmosphere.setPixelRatio(dpr);
       this.fireworks.setPixelRatio(dpr);
@@ -925,6 +1077,8 @@ export class CubeScene {
   }
 
   resetView() {
+    this.defaultDistance = this._computeResponsiveDefaultDistance(window.innerWidth, window.innerHeight);
+    this.maxDistance = this._computeMaxDistance(this.defaultDistance);
     this.targetYaw = this.defaultYaw;
     this.targetPitch = this.defaultPitch;
     this.targetDistance = this.defaultDistance;
@@ -1118,11 +1272,15 @@ export class CubeScene {
     if (isActive) {
       this.handZoomActive = true;
       this.handZoomScale = THREE.MathUtils.clamp(zoomScale || 1.0, 0.62, 1.55);
-      this.targetDistance = THREE.MathUtils.clamp(this.baseZoomDistance / this.handZoomScale, 3.6, 10.6);
+      this.targetDistance = THREE.MathUtils.clamp(
+        this.baseZoomDistance / this.handZoomScale,
+        this.minDistance,
+        this.maxDistance
+      );
     } else if (this.handZoomActive) {
       this.handZoomActive = false;
       this.handZoomScale = 1.0;
-      this.targetDistance = THREE.MathUtils.clamp(this.baseZoomDistance, 3.6, 10.6);
+      this.targetDistance = THREE.MathUtils.clamp(this.baseZoomDistance, this.minDistance, this.maxDistance);
     }
   }
 
@@ -1201,7 +1359,7 @@ export class CubeScene {
       (this.handFollowEnabled && this.handTrackingActive) ||
       this.twoFingerRotateActive ||
       this.wandActive;
-    if (!this.isDragging && !anyHandOrbit && Math.abs(this.swipeYawVel) < 0.05 && now > this.idlePauseUntil) {
+    if (!this.isDragging && !this.isPinching && !anyHandOrbit && Math.abs(this.swipeYawVel) < 0.05 && now > this.idlePauseUntil) {
       this.targetYaw += 0.14 * dt;
     }
 
@@ -1307,13 +1465,29 @@ export class CubeScene {
     // 动态微调 Bloom 强度（基础 0.28~0.34，盛典爆发峰值 <= 0.52，精致克制不泛白）
     this.bloomPulse *= Math.exp(-2.8 * dt);
     if (this.bloomPulse < 0.002) this.bloomPulse = 0;
-    this.bloomPass.strength = 0.28 + open * 0.06 + this.bloomPulse;
-    this.composer.render();
+    if (this.usePostProcessing && this.composer) {
+      if (this.bloomPass) {
+        this.bloomPass.strength = 0.28 + open * 0.06 + this.bloomPulse;
+      }
+      try {
+        this.composer.render();
+      } catch (renderErr) {
+        console.warn('[CubeScene] 后处理渲染异常，已自动降级为原生直接渲染：', renderErr);
+        this.usePostProcessing = false;
+        this.composer?.dispose();
+        this.composer = null;
+        this.bloomPass = null;
+        this.renderer.render(this.scene, this.camera);
+      }
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   dispose() {
     for (const tid of this._burstTimers) clearTimeout(tid);
     this._burstTimers = [];
+    this.activePointers.clear();
 
     this.canvas.removeEventListener('pointerdown', this._onPointerDown);
     window.removeEventListener('pointermove', this._onPointerMove);

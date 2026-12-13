@@ -1,5 +1,3 @@
-import { FilesetResolver, HandLandmarker } from '../vendor/mediapipe/vision_bundle.mjs';
-
 const WASM_ROOT = './vendor/mediapipe/wasm';
 const MODEL_PATH = './models/hand_landmarker.task';
 
@@ -346,7 +344,7 @@ export class HandTracker {
 
   async _ensureModelLoaded() {
     if (this.handLandmarker) return;
-
+    const { FilesetResolver, HandLandmarker } = await import('../vendor/mediapipe/vision_bundle.js');
     const vision = await FilesetResolver.forVisionTasks(WASM_ROOT);
     const commonOptions = {
       runningMode: 'VIDEO',
