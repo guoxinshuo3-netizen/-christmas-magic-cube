@@ -230,6 +230,21 @@ export class ChristmasSoundFX {
   }
 
   /**
+   * 点击/轻触悬浮照片拉近聚焦特写或放回星轨时的轻柔音乐盒泛音
+   */
+  playPhotoFocus(isFocusing = true) {
+    if (!this._canPlay()) return;
+    const now = this.ctx.currentTime + 0.01;
+    if (isFocusing) {
+      this._playCelestaNote(1174.66, now, { duration: 1.05, velocity: 0.13, warmth: 1.05 });
+      this._playCelestaNote(1567.98, now + 0.065, { duration: 1.35, velocity: 0.16, warmth: 1.1 });
+    } else {
+      this._playCelestaNote(1318.51, now, { duration: 0.9, velocity: 0.10, warmth: 0.9 });
+      this._playCelestaNote(987.77, now + 0.06, { duration: 1.15, velocity: 0.12, warmth: 0.85 });
+    }
+  }
+
+  /**
    * 🎆 圣诞星尘礼花音效：清脆星尘爆裂微光 + 上行竖琴闪烁琶音
    */
   playFirework(intensity = 1.0) {

@@ -1,18 +1,24 @@
 import { CubeScene } from './cube-scene.js';
 import { HandTracker } from './hand-tracker.js';
 import { ChristmasSoundFX } from './sound-fx.js';
-import { LocalPhotoStore, loadImageElement } from './photo-store.js';
+import { LocalPhotoStore, MAX_STORED_PHOTOS, loadImageElement } from './photo-store.js';
 import { createDefaultCardPreviewUrl } from './christmas-textures.js';
 
-const PHOTO_FACE_LABELS = [
-  '01 · 正面',
-  '02 · 背面',
-  '03 · 右面',
-  '04 · 左面',
-  '05 · 顶面（蝴蝶结）',
-  '06 · 底面',
+const ORBIT_PRESET_LABELS = [
+  '星轨 01 · 主视觉',
+  '星轨 02 · 左翼',
+  '星轨 03 · 右翼',
+  '星轨 04 · 树冠',
+  '星轨 05 · 后景',
+  '星轨 06 · 底座',
 ];
-// file:// 协议下直接交给内联提示弹窗，不初始化 3D/摄像头
+
+function getOrbitLabel(index) {
+  if (index >= 0 && index < ORBIT_PRESET_LABELS.length) {
+    return ORBIT_PRESET_LABELS[index];
+  }
+  return `星轨 ${String(index + 1).padStart(2, '0')}`;
+}
 if (window.location.protocol !== 'file:') {
   initApp();
 }
@@ -48,6 +54,7 @@ function initApp() {
     photoCountBadge: document.getElementById('photo-count-badge'),
     photoModal: document.getElementById('photo-modal'),
     photoModalBackdrop: document.getElementById('photo-modal-backdrop'),
+    photoModalCountPill: document.getElementById('photo-modal-count-pill'),
     btnPhotoModalClose: document.getElementById('btn-photo-modal-close'),
     btnPhotoImportAll: document.getElementById('btn-photo-import-all'),
     btnFitCover: document.getElementById('btn-fit-cover'),
@@ -140,24 +147,18 @@ function initApp() {
   }
   const soundFX = new ChristmasSoundFX();
 
-  const photoStore = new LocalPhotoStore();
-  const photoSlots = PHOTO_FACE_LABELS.map((label, index) => ({
-    index,
-    label,
-    customBlob: null,
-    customName: '',
-    folderUrl: null,
-    folderName: '',
-    caption: '',
-    previewUrl: null,
-  }));
-  const defaultCardPreviews = Array(6).fill(null);
-  const captionTimers = Array(6).fill(0);
-  const slotCardRefs = [];
-  let pendingSingleSlot = null;
-  let dragDepth = 0;
+  cubeScene.onPhotoFocusChange = (_cardIndex, isFocused) => {
+    ensureAudioUnlocked();
+    soundFX.playPhotoFocus(isFocused);
+  };
 
-  // 在用户首次点击任意按钮/滑块时安全解锁 Web Audio（遵守浏览器自动播放策略）
+  const photoStore = new LocalPhotoStore();
+  let customPhotos = []; // [{ id, blob, fileName, caption, previewUrl, imageEl }]
+  let folderPhotos = []; // [{ key, name, url, caption, imageEl }]
+  const defaultCardPreviews = Array(6).fill(null);
+  const captionTimers = new Map();
+  let pendingReplaceId = null;
+  let dragDepth = 0;
   function ensureAudioUnlocked() {
     if (soundFX.isEnabled()) {
       soundFX.unlock();
@@ -602,7 +603,7 @@ function initApp() {
   });
 
   // =========================================================================
-  // 六面 3D 鎏金相框画廊：双通道照片加载（IndexedDB + photos/ 目录 + 全局拖拽）
+  // 动态悬浮照片星轨画廊：支持 1 ~ 36 张照片（IndexedDB + photos/ 目录 + 全局拖拽）
   // =========================================================================
   function isImageFile(file) {
     if (!file) return false;
@@ -610,264 +611,406 @@ function initApp() {
     return /\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(file.name || '');
   }
 
-  function refreshSlotPreviewUrl(slot) {
-    if (slot.previewUrl) {
-      URL.revokeObjectURL(slot.previewUrl);
-      slot.previewUrl = null;
-    }
-    if (slot.customBlob instanceof Blob) {
-      slot.previewUrl = URL.createObjectURL(slot.customBlob);
-    }
-  }
-
   function getDefaultPreviewUrl(index) {
-    if (!defaultCardPreviews[index]) {
-      defaultCardPreviews[index] = createDefaultCardPreviewUrl(index, 240);
+    const idx = ((index % 6) + 6) % 6;
+    if (!defaultCardPreviews[idx]) {
+      defaultCardPreviews[idx] = createDefaultCardPreviewUrl(idx, 240);
     }
-    return defaultCardPreviews[index];
+    return defaultCardPreviews[idx];
   }
 
-  function updatePhotoCountBadge() {
-    if (!els.photoCountBadge) return;
-    const activeCount = photoSlots.filter((s) => Boolean(s.customBlob || s.folderUrl)).length;
-    els.photoCountBadge.textContent = String(activeCount);
-    els.photoCountBadge.classList.toggle('hidden', activeCount === 0);
+  function getActivePhotoEntries() {
+    if (customPhotos.length === 0 && folderPhotos.length === 0) {
+      return [];
+    }
+    const merged = [
+      ...customPhotos.map((p) => ({ type: 'custom', item: p })),
+      ...folderPhotos.map((p) => ({ type: 'folder', item: p })),
+    ];
+    return merged.slice(0, MAX_STORED_PHOTOS);
+  }
+
+  function updatePhotoCountUI() {
+    const active = getActivePhotoEntries();
+    const count = active.length;
+    if (els.photoCountBadge) {
+      els.photoCountBadge.textContent = String(count);
+      els.photoCountBadge.classList.toggle('hidden', count === 0);
+    }
+    if (els.photoModalCountPill) {
+      els.photoModalCountPill.textContent = count > 0
+        ? `已加载 ${count} / ${MAX_STORED_PHOTOS} 张`
+        : '默认 6 张插画';
+    }
+    if (els.btnPhotoClearAll) {
+      els.btnPhotoClearAll.classList.toggle('hidden', customPhotos.length === 0);
+    }
   }
 
   function syncFitModeButtons() {
     els.btnFitCover?.classList.toggle('active', state.photoFitMode === 'cover');
     els.btnFitContain?.classList.toggle('active', state.photoFitMode === 'contain');
-    for (const ref of slotCardRefs) {
-      if (!ref) continue;
-      ref.thumbBtn.classList.toggle('fit-contain', state.photoFitMode === 'contain');
+    if (els.photoSlotsGrid) {
+      const thumbs = els.photoSlotsGrid.querySelectorAll('.photo-slot-thumb-btn[data-is-photo="true"]');
+      thumbs.forEach((btn) => {
+        btn.classList.toggle('fit-contain', state.photoFitMode === 'contain');
+      });
     }
   }
 
-  function syncSlotCardUI(index) {
-    const slot = photoSlots[index];
-    const ref = slotCardRefs[index];
-    if (!slot || !ref) return;
-
-    let sourceType = 'default';
-    let sourceLabel = '默认插画';
-    let thumbSrc = getDefaultPreviewUrl(index);
-    if (slot.customBlob && slot.previewUrl) {
-      sourceType = 'custom';
-      sourceLabel = '自定义';
-      thumbSrc = slot.previewUrl;
-    } else if (slot.folderUrl) {
-      sourceType = 'folder';
-      sourceLabel = '文件夹';
-      thumbSrc = slot.folderUrl;
+  async function ensureEntryImageDecoded(entry) {
+    const item = entry.item;
+    if (item.imageEl) return item.imageEl;
+    const src = entry.type === 'custom' ? item.blob : item.url;
+    if (!src) return null;
+    try {
+      item.imageEl = await loadImageElement(src);
+    } catch (err) {
+      console.warn('[PhotoGallery] 图片解码失败，将自动回退默认插画：', err);
+      item.imageEl = null;
     }
+    return item.imageEl;
+  }
 
-    ref.sourceTag.dataset.source = sourceType;
-    ref.sourceTag.textContent = sourceLabel;
-    if (ref.thumbImg.src !== thumbSrc) {
-      ref.thumbImg.src = thumbSrc;
+  async function syncOrbitScenePhotos() {
+    const active = getActivePhotoEntries();
+    if (active.length === 0) {
+      cubeScene.setOrbitPhotos([], { fitMode: state.photoFitMode });
+    } else {
+      await Promise.all(active.map((entry) => ensureEntryImageDecoded(entry)));
+      const payload = active.map((entry) => ({
+        id: entry.type === 'custom' ? entry.item.id : entry.item.key,
+        image: entry.item.imageEl || null,
+        caption: entry.item.caption || '',
+      }));
+      cubeScene.setOrbitPhotos(payload, { fitMode: state.photoFitMode });
     }
-    ref.thumbBtn.classList.toggle('fit-contain', state.photoFitMode === 'contain' && sourceType !== 'default');
-    ref.clearBtn.classList.toggle('hidden', !slot.customBlob && !slot.caption);
-    if (document.activeElement !== ref.captionInput) {
-      ref.captionInput.value = slot.caption || '';
+    updatePhotoCountUI();
+    if (state.photoModalOpen) {
+      renderPhotoModalGrid();
     }
   }
 
-  function ensurePhotoSlotsGridBuilt() {
-    if (!els.photoSlotsGrid || slotCardRefs.length > 0) return;
+  function clearCaptionTimers() {
+    for (const timerId of captionTimers.values()) {
+      clearTimeout(timerId);
+    }
+    captionTimers.clear();
+  }
+
+  function renderPhotoModalGrid() {
+    if (!els.photoSlotsGrid) return;
+    clearCaptionTimers();
+    els.photoSlotsGrid.textContent = '';
+
+    const active = getActivePhotoEntries();
     const frag = document.createDocumentFragment();
-    for (let i = 0; i < photoSlots.length; i++) {
-      const slot = photoSlots[i];
-      const card = document.createElement('article');
-      card.className = 'photo-slot-card';
 
-      const head = document.createElement('div');
-      head.className = 'photo-slot-head';
-      const label = document.createElement('span');
-      label.className = 'photo-slot-label';
-      label.textContent = slot.label;
-      const sourceTag = document.createElement('span');
-      sourceTag.className = 'photo-source-tag';
-      sourceTag.dataset.source = 'default';
-      sourceTag.textContent = '默认插画';
-      head.append(label, sourceTag);
+    if (active.length === 0) {
+      // 未导入任何照片时，展示 6 张精美默认星轨艺术插画卡
+      for (let i = 0; i < 6; i++) {
+        const labelText = getOrbitLabel(i);
+        const card = document.createElement('article');
+        card.className = 'photo-slot-card';
 
-      const thumbBtn = document.createElement('button');
-      thumbBtn.type = 'button';
-      thumbBtn.className = 'photo-slot-thumb-btn';
-      thumbBtn.title = `点击为「${slot.label}」更换照片`;
-      const thumbImg = document.createElement('img');
-      thumbImg.className = 'photo-slot-thumb';
-      thumbImg.alt = `${slot.label} 相框预览`;
-      const hoverMask = document.createElement('span');
-      hoverMask.className = 'photo-slot-hover-mask';
-      hoverMask.textContent = '点击更换照片';
-      thumbBtn.append(thumbImg, hoverMask);
-      thumbBtn.addEventListener('click', () => {
-        pendingSingleSlot = i;
-        els.photoInputSingle.value = '';
-        els.photoInputSingle.click();
-      });
+        const head = document.createElement('div');
+        head.className = 'photo-slot-head';
+        const label = document.createElement('span');
+        label.className = 'photo-slot-label';
+        label.textContent = labelText;
+        const sourceTag = document.createElement('span');
+        sourceTag.className = 'photo-source-tag';
+        sourceTag.dataset.source = 'default';
+        sourceTag.textContent = '默认插画';
+        head.append(label, sourceTag);
 
-      const captionInput = document.createElement('input');
-      captionInput.type = 'text';
-      captionInput.className = 'photo-slot-caption';
-      captionInput.maxLength = 24;
-      captionInput.placeholder = '输入一行圣诞寄语（可选）';
-      captionInput.setAttribute('aria-label', `${slot.label} 寄语`);
-      captionInput.addEventListener('input', () => {
-        const nextCaption = captionInput.value.slice(0, 24);
-        slot.caption = nextCaption;
-        if (captionTimers[i]) clearTimeout(captionTimers[i]);
-        captionTimers[i] = window.setTimeout(async () => {
-          captionTimers[i] = 0;
-          if (slot.customBlob || slot.caption.trim()) {
-            await photoStore.saveSlot(i, {
-              blob: slot.customBlob,
-              fileName: slot.customName,
-              caption: slot.caption,
-            });
+        const thumbBtn = document.createElement('button');
+        thumbBtn.type = 'button';
+        thumbBtn.className = 'photo-slot-thumb-btn';
+        thumbBtn.dataset.isPhoto = 'false';
+        thumbBtn.title = '点击上传自己的照片，支持一次多选多张';
+        const thumbImg = document.createElement('img');
+        thumbImg.className = 'photo-slot-thumb';
+        thumbImg.src = getDefaultPreviewUrl(i);
+        thumbImg.alt = `${labelText} 默认艺术插画`;
+        const hoverMask = document.createElement('span');
+        hoverMask.className = 'photo-slot-hover-mask';
+        hoverMask.textContent = '＋ 上传照片';
+        thumbBtn.append(thumbImg, hoverMask);
+        thumbBtn.addEventListener('click', () => {
+          ensureAudioUnlocked();
+          els.photoInputMulti.value = '';
+          els.photoInputMulti.click();
+        });
+
+        const actions = document.createElement('div');
+        actions.className = 'photo-slot-actions';
+        const uploadBtn = document.createElement('button');
+        uploadBtn.type = 'button';
+        uploadBtn.className = 'photo-slot-btn';
+        uploadBtn.textContent = '导入照片（可多选）';
+        uploadBtn.addEventListener('click', () => {
+          ensureAudioUnlocked();
+          els.photoInputMulti.value = '';
+          els.photoInputMulti.click();
+        });
+        actions.append(uploadBtn);
+
+        card.append(head, thumbBtn, actions);
+        frag.appendChild(card);
+      }
+    } else {
+      for (let i = 0; i < active.length; i++) {
+        const entry = active[i];
+        const isCustom = entry.type === 'custom';
+        const item = entry.item;
+        const labelText = getOrbitLabel(i);
+        const timerKey = isCustom ? item.id : item.key;
+
+        const card = document.createElement('article');
+        card.className = 'photo-slot-card';
+
+        const head = document.createElement('div');
+        head.className = 'photo-slot-head';
+        const label = document.createElement('span');
+        label.className = 'photo-slot-label';
+        label.textContent = labelText;
+        label.title = item.fileName || item.name || labelText;
+        const sourceTag = document.createElement('span');
+        sourceTag.className = 'photo-source-tag';
+        sourceTag.dataset.source = isCustom ? 'custom' : 'folder';
+        sourceTag.textContent = isCustom ? '自定义' : '文件夹';
+        head.append(label, sourceTag);
+
+        const thumbBtn = document.createElement('button');
+        thumbBtn.type = 'button';
+        thumbBtn.className = 'photo-slot-thumb-btn';
+        thumbBtn.dataset.isPhoto = 'true';
+        if (state.photoFitMode === 'contain') {
+          thumbBtn.classList.add('fit-contain');
+        }
+        thumbBtn.title = isCustom ? `点击替换「${labelText}」照片` : `文件夹预置照片：${item.name || labelText}`;
+
+        const thumbImg = document.createElement('img');
+        thumbImg.className = 'photo-slot-thumb';
+        thumbImg.src = isCustom ? (item.previewUrl || getDefaultPreviewUrl(i)) : item.url;
+        thumbImg.alt = `${labelText} 照片预览`;
+        const hoverMask = document.createElement('span');
+        hoverMask.className = 'photo-slot-hover-mask';
+        hoverMask.textContent = isCustom ? '点击替换照片' : '＋ 追加自定义照片';
+        thumbBtn.append(thumbImg, hoverMask);
+        thumbBtn.addEventListener('click', () => {
+          ensureAudioUnlocked();
+          if (isCustom) {
+            pendingReplaceId = item.id;
+            els.photoInputSingle.value = '';
+            els.photoInputSingle.click();
           } else {
-            await photoStore.clearSlot(i);
+            els.photoInputMulti.value = '';
+            els.photoInputMulti.click();
           }
-          await applyFacePhoto(i);
-        }, 220);
-      });
+        });
 
-      const actions = document.createElement('div');
-      actions.className = 'photo-slot-actions';
-      const changeBtn = document.createElement('button');
-      changeBtn.type = 'button';
-      changeBtn.className = 'photo-slot-btn';
-      changeBtn.textContent = '换图';
-      changeBtn.addEventListener('click', () => {
-        pendingSingleSlot = i;
-        els.photoInputSingle.value = '';
-        els.photoInputSingle.click();
-      });
+        const captionInput = document.createElement('input');
+        captionInput.type = 'text';
+        captionInput.className = 'photo-slot-caption';
+        captionInput.maxLength = 24;
+        captionInput.value = item.caption || '';
+        captionInput.placeholder = '输入一行圣诞寄语（可选）';
+        captionInput.setAttribute('aria-label', `${labelText} 寄语`);
+        captionInput.addEventListener('input', () => {
+          const nextCaption = captionInput.value.slice(0, 24);
+          item.caption = nextCaption;
+          const prevTimer = captionTimers.get(timerKey);
+          if (prevTimer) clearTimeout(prevTimer);
+          const tid = window.setTimeout(async () => {
+            captionTimers.delete(timerKey);
+            if (isCustom) {
+              await photoStore.updatePhoto(item.id, { caption: nextCaption });
+            } else {
+              await photoStore.setFolderCaption(item.key, nextCaption);
+            }
+            const curEntries = getActivePhotoEntries();
+            const liveIdx = curEntries.findIndex((e) =>
+              isCustom ? (e.type === 'custom' && e.item.id === item.id) : (e.type === 'folder' && e.item.key === item.key)
+            );
+            if (liveIdx >= 0) {
+              cubeScene.updateOrbitPhoto(liveIdx, item.imageEl || null, {
+                fitMode: state.photoFitMode,
+                caption: nextCaption,
+              });
+            }
+          }, 220);
+          captionTimers.set(timerKey, tid);
+        });
 
-      const clearBtn = document.createElement('button');
-      clearBtn.type = 'button';
-      clearBtn.className = 'photo-slot-btn photo-slot-btn-clear hidden';
-      clearBtn.textContent = '清除';
-      clearBtn.title = '清除自定义照片并恢复文件夹照片或默认插画';
-      clearBtn.addEventListener('click', async () => {
-        await clearSinglePhotoSlot(i);
-      });
-      actions.append(changeBtn, clearBtn);
+        const actions = document.createElement('div');
+        actions.className = 'photo-slot-actions';
+        if (isCustom) {
+          const replaceBtn = document.createElement('button');
+          replaceBtn.type = 'button';
+          replaceBtn.className = 'photo-slot-btn';
+          replaceBtn.textContent = '换图';
+          replaceBtn.addEventListener('click', () => {
+            ensureAudioUnlocked();
+            pendingReplaceId = item.id;
+            els.photoInputSingle.value = '';
+            els.photoInputSingle.click();
+          });
 
-      card.append(head, thumbBtn, captionInput, actions);
-      frag.appendChild(card);
-      slotCardRefs[i] = { card, sourceTag, thumbBtn, thumbImg, captionInput, clearBtn };
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'photo-slot-btn photo-slot-btn-clear';
+          delBtn.textContent = '删除';
+          delBtn.title = '从星轨移除这张照片';
+          delBtn.addEventListener('click', async () => {
+            await deleteCustomPhoto(item.id);
+          });
+          actions.append(replaceBtn, delBtn);
+        } else {
+          const folderTagBtn = document.createElement('button');
+          folderTagBtn.type = 'button';
+          folderTagBtn.className = 'photo-slot-btn';
+          folderTagBtn.textContent = 'photos/ 目录预置';
+          folderTagBtn.title = '位于项目 photos/ 目录，如需移除请删除目录中对应文件';
+          folderTagBtn.addEventListener('click', () => {
+            showGestureToast('📁', '目录预置照片', `来自 photos/${item.name || ''}`, 1800);
+          });
+          actions.append(folderTagBtn);
+        }
+
+        card.append(head, thumbBtn, captionInput, actions);
+        frag.appendChild(card);
+      }
     }
+
+    // 网格末尾「＋ 继续添加照片」卡片（未达 36 张上限时始终可见）
+    if (active.length < MAX_STORED_PHOTOS) {
+      const remaining = MAX_STORED_PHOTOS - customPhotos.length;
+      const addCard = document.createElement('button');
+      addCard.type = 'button';
+      addCard.className = 'photo-add-card';
+      addCard.innerHTML =
+        '<span class="photo-add-card-plus" aria-hidden="true">＋</span>' +
+        '<span class="photo-add-card-title">继续添加照片</span>' +
+        `<span class="photo-add-card-sub">支持一次多选 · 最多 ${MAX_STORED_PHOTOS} 张（剩余 ${remaining}）</span>`;
+      addCard.addEventListener('click', () => {
+        ensureAudioUnlocked();
+        els.photoInputMulti.value = '';
+        els.photoInputMulti.click();
+      });
+      frag.appendChild(addCard);
+    }
+
     els.photoSlotsGrid.appendChild(frag);
   }
 
-  async function applyFacePhoto(index) {
-    const slot = photoSlots[index];
-    if (!slot) return;
-    const source = slot.customBlob || slot.folderUrl || null;
-    let imgEl = null;
-    if (source) {
-      try {
-        imgEl = await loadImageElement(source);
-      } catch (err) {
-        console.warn(`[PhotoGallery] 面 ${index} 图片加载失败，已回退默认插画：`, err);
-        imgEl = null;
-      }
-    }
-    cubeScene.setFacePhoto(index, imgEl, {
-      fitMode: state.photoFitMode,
-      caption: slot.caption,
-    });
-    syncSlotCardUI(index);
-    updatePhotoCountBadge();
-  }
-
-  async function applyAllFacePhotos() {
-    await Promise.all(photoSlots.map((slot) => applyFacePhoto(slot.index)));
-  }
-
-  async function clearSinglePhotoSlot(index) {
-    const slot = photoSlots[index];
-    if (!slot) return;
-    if (captionTimers[index]) {
-      clearTimeout(captionTimers[index]);
-      captionTimers[index] = 0;
-    }
-    slot.customBlob = null;
-    slot.customName = '';
-    slot.caption = '';
-    refreshSlotPreviewUrl(slot);
-    await photoStore.clearSlot(index);
-    await applyFacePhoto(index);
-    showGestureToast('🖼️', `已恢复「${slot.label}」`, slot.folderUrl ? '已切回 photos/ 文件夹照片' : '已恢复默认圣诞插画');
+  async function deleteCustomPhoto(photoId) {
+    const idx = customPhotos.findIndex((p) => p.id === photoId);
+    if (idx < 0) return;
+    const removed = customPhotos[idx];
+    if (removed.previewUrl) URL.revokeObjectURL(removed.previewUrl);
+    customPhotos.splice(idx, 1);
+    await photoStore.deletePhoto(photoId);
+    await syncOrbitScenePhotos();
+    const remainCount = getActivePhotoEntries().length;
+    showGestureToast(
+      '🖼️',
+      '已移除该照片',
+      remainCount > 0 ? `当前共 ${remainCount} 张照片环绕圣诞树` : '已恢复 6 张默认圣诞艺术插画'
+    );
   }
 
   async function clearAllCustomPhotos() {
-    for (let i = 0; i < photoSlots.length; i++) {
-      if (captionTimers[i]) {
-        clearTimeout(captionTimers[i]);
-        captionTimers[i] = 0;
-      }
-      photoSlots[i].customBlob = null;
-      photoSlots[i].customName = '';
-      photoSlots[i].caption = '';
-      refreshSlotPreviewUrl(photoSlots[i]);
+    for (const p of customPhotos) {
+      if (p.previewUrl) URL.revokeObjectURL(p.previewUrl);
     }
-    await photoStore.clearAllSlots();
-    await applyAllFacePhotos();
-    showGestureToast('✦', '已清空自定义照片', '已恢复文件夹照片或默认插画');
+    customPhotos = [];
+    await photoStore.clearAllPhotos();
+    await syncOrbitScenePhotos();
+    showGestureToast(
+      '✦',
+      '已清空自定义照片',
+      folderPhotos.length > 0 ? `保留 ${folderPhotos.length} 张目录预置照片` : '已恢复 6 张默认圣诞插画'
+    );
   }
 
-  async function importPhotoFiles(fileList, targetIndex = null) {
+  async function importPhotoFiles(fileList, replaceId = null) {
     const files = Array.from(fileList || []).filter(isImageFile);
     if (files.length === 0) {
       showToast('未识别到图片文件', '请拖入或选择 .jpg / .png / .webp / .gif / .avif 格式的照片。', 4500);
       return;
     }
 
-    let targets = [];
-    if (Number.isInteger(targetIndex) && targetIndex >= 0 && targetIndex < photoSlots.length) {
-      targets = [{ slotIndex: targetIndex, file: files[0] }];
-    } else {
-      // 优先填充还没有网页自定义照片的空槽位，其余再按顺序替换（最多 6 张）
-      const emptyIndices = [];
-      const occupiedIndices = [];
-      for (const s of photoSlots) {
-        if (!s.customBlob) emptyIndices.push(s.index);
-        else occupiedIndices.push(s.index);
-      }
-      const order = [...emptyIndices, ...occupiedIndices];
-      const count = Math.min(files.length, photoSlots.length);
-      for (let i = 0; i < count; i++) {
-        targets.push({ slotIndex: order[i], file: files[i] });
+    if (replaceId) {
+      const target = customPhotos.find((p) => p.id === replaceId);
+      if (target) {
+        const file = files[0];
+        if (target.previewUrl) URL.revokeObjectURL(target.previewUrl);
+        target.blob = file;
+        target.fileName = file.name || target.fileName;
+        target.previewUrl = URL.createObjectURL(file);
+        target.imageEl = null;
+        await photoStore.updatePhoto(target.id, {
+          blob: file,
+          fileName: target.fileName,
+        });
+        const active = getActivePhotoEntries();
+        const liveIdx = active.findIndex((e) => e.type === 'custom' && e.item.id === target.id);
+        if (liveIdx >= 0) {
+          await ensureEntryImageDecoded(active[liveIdx]);
+          cubeScene.updateOrbitPhoto(liveIdx, target.imageEl || null, {
+            fitMode: state.photoFitMode,
+            caption: target.caption,
+          });
+        }
+        if (state.photoModalOpen) renderPhotoModalGrid();
+        soundFX.playWandSparkle();
+        showGestureToast('🖼️', `已更换「${getOrbitLabel(Math.max(0, liveIdx))}」`, '3D 悬浮星轨照片已实时更新');
+        return;
       }
     }
 
-    for (const { slotIndex, file } of targets) {
-      const slot = photoSlots[slotIndex];
-      slot.customBlob = file;
-      slot.customName = file.name || `photo-${slotIndex + 1}`;
-      refreshSlotPreviewUrl(slot);
-      await photoStore.saveSlot(slotIndex, {
-        blob: slot.customBlob,
-        fileName: slot.customName,
-        caption: slot.caption,
+    const remaining = Math.max(0, MAX_STORED_PHOTOS - customPhotos.length);
+    if (remaining === 0) {
+      showToast('星轨画廊已满（36 张）', '为保证流畅丝滑体验，最多支持同时展示 36 张悬浮照片；可先删除部分后再添加。', 5000);
+      return;
+    }
+
+    const accepted = files.slice(0, remaining);
+    const createdRecords = await photoStore.addPhotos(
+      accepted.map((file) => ({
+        blob: file,
+        fileName: file.name || 'photo',
+        caption: '',
+      }))
+    );
+
+    for (const rec of createdRecords) {
+      customPhotos.push({
+        id: rec.id,
+        blob: rec.blob,
+        fileName: rec.fileName,
+        caption: rec.caption || '',
+        previewUrl: URL.createObjectURL(rec.blob),
+        imageEl: null,
       });
     }
 
-    await Promise.all(targets.map(({ slotIndex }) => applyFacePhoto(slotIndex)));
+    await syncOrbitScenePhotos();
     soundFX.playWandSparkle();
+
+    const totalNow = getActivePhotoEntries().length;
+    const cappedNote = files.length > accepted.length ? `（已达 ${MAX_STORED_PHOTOS} 张上限）` : '';
     showGestureToast(
       '🖼️',
-      targets.length === 1 ? `已装裱至「${photoSlots[targets[0].slotIndex].label}」` : `已装裱 ${targets.length} 张专属照片`,
-      '六面 3D 鎏金相框已更新'
+      `已加入 ${accepted.length} 张照片${cappedNote}`,
+      `当前共 ${totalNow} 张悬浮照片围绕巨型圣诞树飞舞`
     );
 
-    // 若礼盒正处于合拢状态，自动优雅拆开方便用户立刻欣赏装裱效果
+    // 若礼盒正处于合拢状态，自动展开化光让用户立刻欣赏大树与全部悬浮照片
     if (cubeScene.getCurrentOpenness() < 0.55) {
-      setManualOpenness(0.88);
+      setManualOpenness(1);
     }
   }
 
@@ -878,9 +1021,9 @@ function initApp() {
     state.photoModalOpen = next;
     els.btnPhotos?.classList.toggle('active', next);
     if (next) {
-      ensurePhotoSlotsGridBuilt();
+      updatePhotoCountUI();
       syncFitModeButtons();
-      for (let i = 0; i < photoSlots.length; i++) syncSlotCardUI(i);
+      renderPhotoModalGrid();
     }
     els.photoModal?.classList.toggle('hidden', !next);
   }
@@ -891,15 +1034,15 @@ function initApp() {
     state.photoFitMode = normalized;
     await photoStore.setFitMode(normalized);
     syncFitModeButtons();
-    await applyAllFacePhotos();
-    showGestureToast('🖼️', normalized === 'contain' ? '已切换：完整留白' : '已切换：满框裁切', '全部六面相框已实时重绘');
+    await syncOrbitScenePhotos();
+    showGestureToast('🖼️', normalized === 'contain' ? '已切换：完整留白' : '已切换：满框裁切', '全部悬浮照片已实时重绘');
   }
 
   function normalizeFolderPhotoEntries(rawFiles) {
     if (!Array.isArray(rawFiles)) return [];
     const normalized = [];
     for (const item of rawFiles) {
-      if (normalized.length >= photoSlots.length) break;
+      if (normalized.length >= MAX_STORED_PHOTOS) break;
       if (typeof item === 'string') {
         const trimmed = item.trim();
         if (!trimmed) continue;
@@ -947,38 +1090,36 @@ function initApp() {
 
   async function initPhotoGallery() {
     await photoStore.init();
-    const [storedSlots, savedFitMode, folderFiles] = await Promise.all([
-      photoStore.getAllSlots(),
+    const [storedPhotos, savedFitMode, folderCaptions, folderFiles] = await Promise.all([
+      photoStore.getAllPhotos(),
       photoStore.getFitMode(),
+      photoStore.getFolderCaptions(),
       fetchPreloadedFolderPhotos(),
     ]);
 
     state.photoFitMode = savedFitMode;
-    const facesToApply = [];
+    customPhotos = storedPhotos.map((rec) => ({
+      id: rec.id,
+      blob: rec.blob,
+      fileName: rec.fileName || '',
+      caption: rec.caption || '',
+      previewUrl: URL.createObjectURL(rec.blob),
+      imageEl: null,
+    }));
 
-    for (let i = 0; i < photoSlots.length; i++) {
-      const slot = photoSlots[i];
-      const rec = storedSlots[i];
-      if (rec) {
-        slot.customBlob = rec.blob instanceof Blob ? rec.blob : null;
-        slot.customName = rec.fileName || '';
-        slot.caption = rec.caption || '';
-        refreshSlotPreviewUrl(slot);
-      }
-      if (folderFiles[i] && typeof folderFiles[i].url === 'string') {
-        slot.folderUrl = folderFiles[i].url;
-        slot.folderName = folderFiles[i].name || '';
-      }
-      if (slot.customBlob || slot.folderUrl || slot.caption) {
-        facesToApply.push(i);
-      }
-    }
+    folderPhotos = folderFiles.map((f, idx) => {
+      const key = f.url || `folder-${idx}`;
+      return {
+        key,
+        name: f.name || '',
+        url: f.url,
+        caption: folderCaptions[key] || '',
+        imageEl: null,
+      };
+    });
 
     syncFitModeButtons();
-    updatePhotoCountBadge();
-    if (facesToApply.length > 0) {
-      await Promise.all(facesToApply.map((idx) => applyFacePhoto(idx)));
-    }
+    await syncOrbitScenePhotos();
   }
 
   // 照片管理按钮与弹窗事件绑定
@@ -1005,13 +1146,12 @@ function initApp() {
     }
   });
   els.photoInputSingle?.addEventListener('change', (e) => {
-    const idx = pendingSingleSlot;
-    pendingSingleSlot = null;
-    if (idx !== null && e.target.files && e.target.files.length > 0) {
-      importPhotoFiles(e.target.files, idx);
+    const targetId = pendingReplaceId;
+    pendingReplaceId = null;
+    if (targetId && e.target.files && e.target.files.length > 0) {
+      importPhotoFiles(e.target.files, targetId);
     }
   });
-
   // 全局桌面拖拽照片直放（支持 1~6 张图片直接拖进浏览器窗口）
   const hasDragFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
   window.addEventListener('dragenter', (e) => {
@@ -1086,7 +1226,8 @@ function initApp() {
     } else if (e.key === 'h' || e.key === 'H') {
       setImmersive(!state.immersive);
     } else if (e.key === 'Escape') {
-      if (state.immersive) setImmersive(false);
+      if (cubeScene.getFocusedPhotoIndex() >= 0) cubeScene.focusOrbitPhoto(-1);
+      else if (state.immersive) setImmersive(false);
       else if (state.guideOpen) setGuideOpen(false);
     } else if (e.key === 'm' || e.key === 'M') {
       const next = !soundFX.isEnabled();
@@ -1099,17 +1240,14 @@ function initApp() {
   window.addEventListener('beforeunload', () => {
     if (toastTimer) clearTimeout(toastTimer);
     if (gestureToastTimer) clearTimeout(gestureToastTimer);
-    for (let i = 0; i < captionTimers.length; i++) {
-      if (captionTimers[i]) clearTimeout(captionTimers[i]);
-    }
-    for (const slot of photoSlots) {
-      if (slot.previewUrl) URL.revokeObjectURL(slot.previewUrl);
+    clearCaptionTimers();
+    for (const p of customPhotos) {
+      if (p.previewUrl) URL.revokeObjectURL(p.previewUrl);
     }
     handTracker.stop();
     soundFX.dispose();
     cubeScene.dispose();
   });
-  // 主渲染循环 + 实时 HUD 同步 + 音效联动 + FPS 统计
   let lastFrameTime = performance.now();
   let fpsFrameCount = 0;
   let fpsWindowStart = lastFrameTime;
@@ -1155,4 +1293,15 @@ function initApp() {
   syncPipVisibility();
   initPhotoGallery();
   requestAnimationFrame(renderLoop);
+
+  // 轻量自检调试句柄（仅本地运行时便于自动化状态核验）
+  window.__NOEL_DEBUG__ = {
+    cubeScene,
+    setManualOpenness,
+    setTheme,
+    setPhotoModalOpen,
+    importPhotoFiles,
+    clearAllCustomPhotos,
+    getActivePhotoCount: () => getActivePhotoEntries().length,
+  };
 }

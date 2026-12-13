@@ -115,7 +115,7 @@ function handlePhotosApi(req, res) {
       })
       .map((entry) => entry.name)
       .sort((a, b) => NATURAL_COLLATOR.compare(a, b))
-      .slice(0, 6)
+      .slice(0, 36)
       .map((name) => ({
         name,
         url: `./photos/${encodeURIComponent(name)}`,
@@ -185,7 +185,7 @@ function streamFile(req, res, filePath, stats) {
   res.writeHead(200, {
     'Content-Type': contentType,
     'Content-Length': stats.size,
-    'Cache-Control': ext === '.wasm' || ext === '.task' ? 'public, max-age=3600' : 'no-cache',
+    'Cache-Control': ext === '.wasm' || ext === '.task' ? 'public, max-age=3600' : 'no-store',
     'X-Content-Type-Options': 'nosniff',
   });
 

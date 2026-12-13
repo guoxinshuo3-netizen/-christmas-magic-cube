@@ -1883,24 +1883,13 @@ function drawDefaultChristmasCard(ctx, x, y, w, h, faceIndex) {
     ctx.fillText('NOËL · 2026', cx, cy + 174);
   }
 
-  // 极淡的面序号与「可替换照片」精致暗角提示
-  ctx.fillStyle = 'rgba(14, 10, 12, 0.42)';
-  ctx.beginPath();
-  ctx.roundRect(x + w - 116, y + 22, 92, 40, 20);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(244, 214, 146, 0.42)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.fillStyle = 'rgba(255, 240, 206, 0.85)';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = `600 21px ${SERIF_FONT}`;
-  ctx.fillText(meta.num, x + w - 70, y + 43);
-
-  ctx.fillStyle = 'rgba(255, 244, 218, 0.56)';
-  ctx.textAlign = 'right';
-  ctx.font = `500 20px ${SANS_SERIF_CN}`;
-  ctx.fillText('✦ 可替换照片', x + w - 26, y + h - 28);
+  // 微妙边缘柔光镀膜，增强冬夜插画的高级质感（无水印文字遮挡）
+  const rim = ctx.createLinearGradient(x, y, x + w, y + h);
+  rim.addColorStop(0, 'rgba(255, 248, 224, 0.12)');
+  rim.addColorStop(0.35, 'rgba(255, 248, 224, 0.0)');
+  rim.addColorStop(1, 'rgba(0, 0, 0, 0.14)');
+  ctx.fillStyle = rim;
+  ctx.fillRect(x, y, w, h);
 
   ctx.restore();
 }
@@ -1926,47 +1915,43 @@ export function renderFramedPhotoCanvas(imageOrNull, {
   const idx = ((faceIndex % 6) + 6) % 6;
   const meta = DEFAULT_CARD_META[idx];
 
-  // 1. 优雅奶油白 / 香槟画廊卡纸底（克制亮度，稳稳低于 Bloom 阈值 0.96）
-  const matGrad = ctx.createRadialGradient(512, 480, 90, 512, 512, 740);
-  matGrad.addColorStop(0, '#f4ecdc');
-  matGrad.addColorStop(0.7, '#eadec8');
-  matGrad.addColorStop(1, '#dac8a8');
+  // 1. 清爽纯净的暖象牙丝绸画廊卡纸底（明亮干净不发暗发灰，同时稳稳低于 Bloom 阈值）
+  const matGrad = ctx.createLinearGradient(0, 0, TEX_SIZE, TEX_SIZE);
+  matGrad.addColorStop(0, '#fcfaf4');
+  matGrad.addColorStop(0.55, '#f6f0e4');
+  matGrad.addColorStop(1, '#eee4d2');
   ctx.fillStyle = matGrad;
   ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
 
-  // 细腻水彩纸纹（轻量确定性随机）
+  // 极淡微丝绸纸纹
   let paperSeed = 4219 + idx * 97;
   const pRand = () => {
     paperSeed = (paperSeed * 16807) % 2147483647;
     return (paperSeed - 1) / 2147483646;
   };
-  for (let i = 0; i < 1400; i++) {
+  for (let i = 0; i < 600; i++) {
     const px = pRand() * TEX_SIZE;
     const py = pRand() * TEX_SIZE;
-    ctx.fillStyle = pRand() > 0.5 ? 'rgba(255,255,255,0.09)' : 'rgba(110,84,48,0.045)';
-    ctx.fillRect(px, py, 2 + pRand() * 6, 1.5);
+    ctx.fillStyle = pRand() > 0.5 ? 'rgba(255,255,255,0.14)' : 'rgba(130,104,68,0.025)';
+    ctx.fillRect(px, py, 2 + pRand() * 5, 1.5);
   }
 
-  // 卡纸外缘细金线
-  ctx.strokeStyle = 'rgba(186, 146, 78, 0.58)';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(20, 20, TEX_SIZE - 40, TEX_SIZE - 40);
-
-  // 2. 照片装裱开窗区域（拍立得/美术馆比例，底部留白可放寄语）
-  const winX = 64;
-  const winY = 60;
-  const winW = TEX_SIZE - winX * 2; // 896
-  const winH = 842;
-
-  // 外圈内金线装饰框
-  ctx.strokeStyle = '#c49b52';
-  ctx.lineWidth = 2.4;
-  ctx.strokeRect(winX - 10, winY - 10, winW + 20, winH + 20);
+  // 2. 超大画幅圆角照片开窗区域（约 93% 宽度，让照片成为绝对主角！）
+  const winX = 34;
+  const winY = 32;
+  const winW = TEX_SIZE - winX * 2; // 956
+  const winH = 892;
+  const winRadius = 18;
 
   // 照片开窗内容绘制
   const hasImage = Boolean(
     imageOrNull && ((imageOrNull.naturalWidth || imageOrNull.width || 0) > 0) && ((imageOrNull.naturalHeight || imageOrNull.height || 0) > 0)
   );
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(winX, winY, winW, winH, winRadius);
+  ctx.clip();
 
   if (hasImage) {
     const imgW = imageOrNull.naturalWidth || imageOrNull.width;
@@ -1974,13 +1959,8 @@ export function renderFramedPhotoCanvas(imageOrNull, {
     const srcAspect = imgW / imgH;
     const dstAspect = winW / winH;
 
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(winX, winY, winW, winH);
-    ctx.clip();
-
     // 深暖底色防止透明 PNG 透出杂色
-    ctx.fillStyle = '#1b1510';
+    ctx.fillStyle = '#181310';
     ctx.fillRect(winX, winY, winW, winH);
 
     if (fitMode === 'contain') {
@@ -1994,13 +1974,13 @@ export function renderFramedPhotoCanvas(imageOrNull, {
         bgH = bgW / srcAspect;
       }
       ctx.save();
-      ctx.filter = 'blur(26px) brightness(0.76) saturate(0.86)';
+      ctx.filter = 'blur(26px) brightness(0.76) saturate(0.92)';
       ctx.drawImage(imageOrNull, winX + (winW - bgW) * 0.5, winY + (winH - bgH) * 0.5, bgW, bgH);
       ctx.restore();
-      ctx.fillStyle = 'rgba(20, 14, 10, 0.24)';
+      ctx.fillStyle = 'rgba(18, 12, 10, 0.22)';
       ctx.fillRect(winX, winY, winW, winH);
 
-      const padInner = 18;
+      const padInner = 16;
       const maxW = winW - padInner * 2;
       const maxH = winH - padInner * 2;
       let drawW, drawH;
@@ -2019,7 +1999,7 @@ export function renderFramedPhotoCanvas(imageOrNull, {
       ctx.shadowOffsetY = 6;
       ctx.drawImage(imageOrNull, dx, dy, drawW, drawH);
       ctx.restore();
-      ctx.strokeStyle = 'rgba(244, 224, 180, 0.36)';
+      ctx.strokeStyle = 'rgba(248, 232, 196, 0.42)';
       ctx.lineWidth = 2;
       ctx.strokeRect(dx, dy, drawW, drawH);
     } else {
@@ -2035,38 +2015,48 @@ export function renderFramedPhotoCanvas(imageOrNull, {
       }
       ctx.drawImage(imageOrNull, sx, sy, sw, sh, winX, winY, winW, winH);
     }
-    ctx.restore();
   } else {
     drawDefaultChristmasCard(ctx, winX, winY, winW, winH, idx);
   }
 
-  // 卡纸内陷斜切微阴影（增强真实装裱立体感）
-  ctx.save();
-  ctx.strokeStyle = 'rgba(42, 26, 12, 0.32)';
-  ctx.lineWidth = 5;
-  ctx.strokeRect(winX + 1.5, winY + 1.5, winW - 3, winH - 3);
-  ctx.strokeStyle = 'rgba(255, 250, 238, 0.65)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(winX - 2, winY - 2, winW + 4, winH + 4);
+  // 博物馆级极淡防反光水晶玻璃斜向微光（增强悬浮晶莹感，绝不遮挡画面）
+  const glassSheen = ctx.createLinearGradient(winX, winY, winX + winW * 0.65, winY + winH * 0.55);
+  glassSheen.addColorStop(0.0, 'rgba(255, 255, 255, 0.12)');
+  glassSheen.addColorStop(0.28, 'rgba(255, 255, 255, 0.03)');
+  glassSheen.addColorStop(0.55, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = glassSheen;
+  ctx.fillRect(winX, winY, winW, winH);
   ctx.restore();
 
-  // 3. 底部拍立得留白寄语区
-  const footerY = winY + winH + 58;
+  // 精致香槟金圆角极细内镶边
+  ctx.save();
+  ctx.strokeStyle = 'rgba(202, 162, 90, 0.58)';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.roundRect(winX - 1, winY - 1, winW + 2, winH + 2, winRadius + 1);
+  ctx.stroke();
+  ctx.restore();
+
+  // 3. 极简精致底部留白寄语区
+  const footerY = winY + winH + 50;
   const cleanCaption = typeof caption === 'string' ? caption.trim() : '';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
   if (cleanCaption) {
     const fontSize = cleanCaption.length > 16 ? 28 : 34;
-    ctx.fillStyle = '#47331c';
+    ctx.fillStyle = '#3d2a16';
     ctx.font = `600 ${fontSize}px ${SANS_SERIF_CN}`;
-    ctx.fillText(cleanCaption, 512, footerY, 840);
+    ctx.fillText(cleanCaption, 512, footerY, 880);
   } else if (hasImage) {
-    ctx.fillStyle = '#8b7048';
+    const numTag = faceIndex < ROMAN_NUMERALS.length
+      ? ROMAN_NUMERALS[faceIndex]
+      : `NO.${String(faceIndex + 1).padStart(2, '0')}`;
+    ctx.fillStyle = '#8a6f46';
     ctx.font = `600 22px ${SERIF_FONT}`;
-    ctx.fillText(`✦   ${ROMAN_NUMERALS[idx]}  ·  NOËL 2026   ✦`, 512, footerY);
+    ctx.fillText(`✦   ${numTag}  ·  NOËL 2026   ✦`, 512, footerY);
   } else {
-    ctx.fillStyle = '#5c4427';
+    ctx.fillStyle = '#4e3920';
     ctx.font = `600 28px ${SANS_SERIF_CN}`;
     ctx.fillText(`${meta.title}  ·  ${meta.sub}`, 512, footerY);
   }
@@ -2080,18 +2070,179 @@ export function createFramedPhotoTexture(imageOrNull, {
   faceIndex = 0,
   fitMode = 'cover',
   caption = '',
+  size = TEX_SIZE,
 } = {}) {
+  const safeSize = size === 512 ? 512 : TEX_SIZE;
   const canvas = renderFramedPhotoCanvas(imageOrNull, {
     faceSpec,
     faceIndex,
     fitMode,
     caption,
-    size: TEX_SIZE,
+    size: safeSize,
   });
-  return toTexture(canvas, { srgb: true, anisotropy: 8 });
+  return toTexture(canvas, { srgb: true, anisotropy: safeSize >= 1024 ? 8 : 4 });
 }
 
 export function createDefaultCardPreviewUrl(faceIndex = 0, size = 256) {
   const canvas = renderFramedPhotoCanvas(null, { faceIndex, size });
   return canvas.toDataURL('image/jpeg', 0.86);
+}
+
+/**
+ * 9) 悬浮照片卡背面专属：1024×1024 鎏金雪花星纹与 NOËL · 2026 高定烫金透明箔层
+ *    与丝绒底纹分层叠加，36 张卡片全局共享 1 套纹理，零额外显存且随双主题平滑过渡！
+ */
+export function createPhotoCardBackFoilTextures() {
+  const albedo = makeCanvas(TEX_SIZE);
+  const bump = makeCanvas(TEX_SIZE);
+  const emissive = makeCanvas(TEX_SIZE);
+
+  const ctx = albedo.ctx;
+  const bctx = bump.ctx;
+  const ectx = emissive.ctx;
+
+  bctx.fillStyle = '#404040';
+  bctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+  ectx.fillStyle = '#000000';
+  ectx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+
+  const drawBackArt = (target, primary, secondary, lw = 4.2) => {
+    target.save();
+    target.strokeStyle = primary;
+    target.fillStyle = primary;
+
+    // 外圈双层精雕细线框
+    target.lineWidth = lw;
+    target.strokeRect(42, 42, TEX_SIZE - 84, TEX_SIZE - 84);
+    target.lineWidth = lw * 0.55;
+    target.strokeRect(64, 64, TEX_SIZE - 128, TEX_SIZE - 128);
+
+    // 四角巴洛克卷草角花
+    const inset = 74;
+    drawBaroqueCorner(target, inset, inset, 0.92, 0.92, primary, lw * 0.85);
+    drawBaroqueCorner(target, TEX_SIZE - inset, inset, -0.92, 0.92, primary, lw * 0.85);
+    drawBaroqueCorner(target, TEX_SIZE - inset, TEX_SIZE - inset, -0.92, -0.92, primary, lw * 0.85);
+    drawBaroqueCorner(target, inset, TEX_SIZE - inset, 0.92, -0.92, primary, lw * 0.85);
+
+    // 中央星座星轨圆环
+    target.translate(512, 468);
+    target.lineWidth = lw * 0.8;
+    target.beginPath();
+    target.arc(0, 0, 268, 0, Math.PI * 2);
+    target.stroke();
+
+    target.strokeStyle = secondary;
+    target.lineWidth = lw * 0.45;
+    target.setLineDash([10, 12]);
+    target.beginPath();
+    target.arc(0, 0, 244, 0, Math.PI * 2);
+    target.stroke();
+    target.setLineDash([]);
+
+    // 12 向星轨微点与四角星芒
+    for (let i = 0; i < 12; i++) {
+      const a = (i * Math.PI * 2) / 12;
+      const rx = Math.cos(a) * 256;
+      const ry = Math.sin(a) * 256;
+      if (i % 3 === 0) {
+        drawFourPointStar(target, rx, ry, 14, 3.6, primary);
+      } else {
+        target.fillStyle = secondary;
+        target.beginPath();
+        target.arc(rx, ry, 3.4, 0, Math.PI * 2);
+        target.fill();
+      }
+    }
+
+    // 中央大型繁复六角晶莹雪花
+    drawCrystalSnowflake(target, 0, 0, 182, {
+      strokeStyle: primary,
+      fillStyle: primary,
+      lineWidth: lw * 1.45,
+      detailed: true,
+    });
+
+    // 顶部弧形铭文
+    drawArcText(target, '✦  GALERIE  D’ÉTOILES  ✦', 0, 0, 312, -Math.PI * 0.78, -Math.PI * 0.22, {
+      font: `600 22px ${SERIF_FONT}`,
+      fillStyle: secondary,
+      bottom: false,
+    });
+
+    // 底部典藏印记 NOËL · 2026
+    target.fillStyle = primary;
+    target.strokeStyle = secondary;
+    target.textAlign = 'center';
+    target.textBaseline = 'middle';
+
+    target.lineWidth = 2.4;
+    target.beginPath();
+    target.moveTo(-210, 344);
+    target.lineTo(-42, 344);
+    target.moveTo(42, 344);
+    target.lineTo(210, 344);
+    target.stroke();
+    drawFourPointStar(target, 0, 344, 14, 3.6, primary);
+
+    target.font = `700 46px ${SERIF_FONT}`;
+    target.fillText('NOËL · 2026', 0, 404);
+    target.font = `italic 600 24px ${SERIF_FONT}`;
+    target.fillStyle = secondary;
+    target.fillText('Édition de Minuit', 0, 450);
+
+    target.restore();
+  };
+
+  drawBackArt(ctx, '#fff6dc', 'rgba(244, 218, 152, 0.74)', 4.2);
+  drawBackArt(bctx, '#f2f2f2', '#b8b8b8', 4.8);
+  drawBackArt(ectx, 'rgba(255, 228, 160, 0.68)', 'rgba(255, 206, 126, 0.34)', 3.0);
+
+  return {
+    map: toTexture(albedo.canvas, { srgb: true, anisotropy: 8 }),
+    bumpMap: toTexture(bump.canvas, { srgb: false, anisotropy: 4 }),
+    emissiveMap: toTexture(emissive.canvas, { srgb: true, anisotropy: 4 }),
+  };
+}
+
+/**
+ * 10) 悬浮照片卡专属柔和圆角辉光光环贴图（贴合卡片轮廓的梦幻流光羽化光晕，取代生硬的悬空直条）
+ */
+export function createCardHaloTexture() {
+  const size = 256;
+  const { canvas, ctx } = makeCanvas(size);
+  ctx.clearRect(0, 0, size, size);
+
+  // 多层同心圆角矩形高斯羽化光晕，中心挖空略透、边缘柔光四溢
+  const layers = [
+    { pad: 14, r: 34, alpha: 0.08, blur: 18 },
+    { pad: 22, r: 28, alpha: 0.16, blur: 12 },
+    { pad: 30, r: 22, alpha: 0.30, blur: 7 },
+    { pad: 35, r: 18, alpha: 0.58, blur: 3 },
+  ];
+
+  for (const layer of layers) {
+    ctx.save();
+    ctx.shadowColor = `rgba(255, 244, 210, ${layer.alpha})`;
+    ctx.shadowBlur = layer.blur;
+    ctx.strokeStyle = `rgba(255, 248, 224, ${layer.alpha})`;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.roundRect(layer.pad, layer.pad, size - layer.pad * 2, size - layer.pad * 2, layer.r);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 四个角落点缀极其细腻的星芒微光
+  const cPad = 36;
+  const corners = [
+    [cPad, cPad],
+    [size - cPad, cPad],
+    [size - cPad, size - cPad],
+    [cPad, size - cPad],
+  ];
+  for (const [cx, cy] of corners) {
+    drawFourPointStar(ctx, cx, cy, 18, 3.2, 'rgba(255, 252, 236, 0.72)');
+  }
+
+  return toTexture(canvas, { srgb: true, anisotropy: 4 });
 }

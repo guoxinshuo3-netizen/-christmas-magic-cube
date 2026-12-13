@@ -187,7 +187,7 @@
           <button id="btn-close-cube" class="btn btn-ghost" type="button">合拢</button>
           <button id="btn-open-cube" class="btn btn-ghost" type="button">拆开</button>
           <button id="btn-firework" class="btn btn-ghost btn-sparkle" type="button" title="绽放 3D 圣诞星尘礼花 (快捷键 F)">✨ 礼花</button>
-          <button id="btn-photos" class="btn btn-ghost btn-photo" type="button" title="管理礼盒六面内壁照片 (快捷键 P)">
+          <button id="btn-photos" class="btn btn-ghost btn-photo" type="button" title="管理环绕圣诞树的悬浮照片星轨，支持最多 36 张 (快捷键 P)">
             <span>🖼️ 照片</span>
             <span id="photo-count-badge" class="photo-count-badge hidden">0</span>
           </button>
@@ -226,7 +226,7 @@
     </section>
 
     <div class="micro-hint" aria-hidden="true">
-      拖拽旋转 · 滚轮缩放 · 双击重置 · 空格开合 · F 礼花 · W 旋风 · P 照片 · H 沉浸 · M 音效
+      拖拽旋转 · 点击照片特写 · 滚轮缩放 · 双击重置 · 空格开合 · F 礼花 · W 旋风 · P 照片 · H 沉浸 · M 音效
     </div>
   </footer>
 
@@ -263,21 +263,24 @@
     </svg>
   </button>
 
-  <!-- 六面 3D 鎏金相框画廊 · 本地照片管理弹窗 -->
+  <!-- 悬浮照片星轨画廊 · 本地多图管理弹窗（动态支持 1 ~ 36 张） -->
   <div id="photo-modal" class="photo-modal hidden" role="dialog" aria-modal="true" aria-labelledby="photo-modal-title">
     <div id="photo-modal-backdrop" class="photo-modal-backdrop"></div>
     <section class="glass-card photo-modal-card">
       <header class="photo-modal-header">
         <div class="photo-modal-title-wrap">
-          <h2 id="photo-modal-title">✦ 六面鎏金相框画廊</h2>
-          <p class="photo-modal-sub">100% 本地保存，绝不上传服务器 · 支持直接拖拽照片到窗口，或放入项目 <code>photos/</code> 文件夹</p>
+          <div class="photo-modal-title-row">
+            <h2 id="photo-modal-title">✦ 悬浮照片星轨画廊</h2>
+            <span id="photo-modal-count-pill" class="photo-modal-count-pill">默认 6 张</span>
+          </div>
+          <p class="photo-modal-sub">100% 本地保存，绝不上传服务器 · 支持任意多张照片（最多 36 张），直接拖拽到窗口或放入 <code>photos/</code> 文件夹</p>
         </div>
         <button id="btn-photo-modal-close" class="icon-btn photo-close-btn" type="button" aria-label="关闭照片管理">✕</button>
       </header>
 
       <div class="photo-toolbar">
         <button id="btn-photo-import-all" class="btn btn-primary" type="button">
-          <span>＋ 一键多选导入（最多 6 张）</span>
+          <span>＋ 添加照片（可一次多选多张）</span>
         </button>
 
         <div class="fit-segment" role="group" aria-label="照片适配模式">
@@ -288,11 +291,11 @@
         <button id="btn-photo-clear-all" class="btn btn-ghost photo-clear-all-btn" type="button">清空自定义照片</button>
       </div>
 
-      <div id="photo-slots-grid" class="photo-slots-grid" aria-label="礼盒六面相框槽位"></div>
+      <div id="photo-slots-grid" class="photo-slots-grid" aria-label="悬浮照片星轨画廊列表"></div>
 
       <footer class="photo-modal-footer">
-        <span>优先级：网页自定义照片 &gt; <code>photos/</code> 文件夹照片 &gt; 默认圣诞插画卡</span>
-        <span class="photo-footer-tip">拆开礼盒后用 ✌️ 双指或鼠标拖拽即可 360° 细赏六面照片</span>
+        <span>支持自定义照片与 <code>photos/</code> 文件夹图片同屏飞舞（上限 36 张），无图时展示 6 张圣诞艺术插画</span>
+        <span class="photo-footer-tip">拆开后点击任意悬浮照片可拉近聚焦特写</span>
       </footer>
     </section>
     <input id="photo-input-multi" type="file" accept="image/*" multiple class="hidden" />
@@ -303,11 +306,10 @@
   <div id="photo-drop-overlay" class="photo-drop-overlay hidden" aria-hidden="true">
     <div class="photo-drop-box">
       <div class="photo-drop-star">✦</div>
-      <div class="photo-drop-title">松手将照片装裱进圣夜礼盒</div>
-      <div class="photo-drop-sub">支持同时拖入 1~6 张图片 · 自动按空位贴入六面 3D 鎏金相框</div>
+      <div class="photo-drop-title">松手将照片加入圣夜星轨画廊</div>
+      <div class="photo-drop-sub">支持一次拖入任意多张图片（最多 36 张）· 立即围绕巨型圣诞树 3D 悬浮绽放</div>
     </div>
   </div>
-  <!-- file:// 协议误打开拦截提示（普通内联脚本，确保模块被拦截时依然生效） -->
   <div id="file-protocol-guard" class="protocol-guard hidden" role="dialog" aria-modal="true" aria-labelledby="guard-title">
     <div class="glass-card guard-card">
       <div class="guard-badge">需要本地服务启动</div>
@@ -341,6 +343,6 @@
     })();
   </script>
 
-  <script type="module" src="./src/main.js"></script>
+  <script type="module" src="./src/main.js?v=20261213-3"></script>
 </body>
 </html>

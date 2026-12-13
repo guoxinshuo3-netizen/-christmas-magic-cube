@@ -13,11 +13,12 @@ const HAND_CONNECTIONS = [
 
 const FINGERTIP_INDICES = new Set([4, 8, 12, 16, 20]);
 const PALM_ANCHOR_INDICES = [0, 5, 9, 13, 17];
+// 四指骨骼索引与真实人体解剖学参考腕指比（tipToWrist / palmScale，自然全直）
 const FOUR_FINGERS = [
-  { key: 'index', mcp: 5, pip: 6, tip: 8 },
-  { key: 'middle', mcp: 9, pip: 10, tip: 12 },
-  { key: 'ring', mcp: 13, pip: 14, tip: 16 },
-  { key: 'pinky', mcp: 17, pip: 18, tip: 20 },
+  { key: 'index', mcp: 5, pip: 6, tip: 8, wristTipRef: 1.82 },
+  { key: 'middle', mcp: 9, pip: 10, tip: 12, wristTipRef: 1.94 },
+  { key: 'ring', mcp: 13, pip: 14, tip: 16, wristTipRef: 1.84 },
+  { key: 'pinky', mcp: 17, pip: 18, tip: 20, wristTipRef: 1.58 },
 ];
 
 // 状态机防抖与冷却参数（毫秒）
@@ -44,6 +45,24 @@ function dist3(a, b, xScale = 1) {
   const dy = a.y - b.y;
   const dz = (a.z || 0) - (b.z || 0);
   return Math.hypot(dx, dy, dz);
+}
+
+/**
+ * 计算三点折线 a -> b -> c 在节点 b 处的 3D 伸直余弦：
+ * dot(normalize(b - a), normalize(c - b))
+ * 完全伸直 = 1.0，弯曲 90° = 0.0，折返 > 90° < 0.0
+ */
+function straightCosine(a, b, c, xScale = 1) {
+  const v1x = (b.x - a.x) * xScale;
+  const v1y = b.y - a.y;
+  const v1z = (b.z || 0) - (a.z || 0);
+  const v2x = (c.x - b.x) * xScale;
+  const v2y = c.y - b.y;
+  const v2z = (c.z || 0) - (b.z || 0);
+  const len1 = Math.hypot(v1x, v1y, v1z);
+  const len2 = Math.hypot(v2x, v2y, v2z);
+  if (len1 < 1e-5 || len2 < 1e-5) return 0;
+  return clamp((v1x * v2x + v1y * v2y + v1z * v2z) / (len1 * len2), -1, 1);
 }
 
 function lerp(a, b, t) {
@@ -128,7 +147,7 @@ function computeMirroredPalmPose(landmarks2D) {
  * - 拇指尖(4)与食指尖(8)归一化捏合距离 pinchDist
  * - 各互斥魔法手势原始匹配标志（OK捏合 / 双指控转 / 食指魔法棒 / 竖大拇指）
  */
-function analyzeHand(landmarks2D, worldLandmarks, aspect) {
+export function analyzeHand(landmarks2D, worldLandmarks, aspect) {
   const useWorld = Boolean(worldLandmarks && worldLandmarks.length === 21);
   const lm = useWorld ? worldLandmarks : landmarks2D;
   const xScale = useWorld ? 1 : aspect;
@@ -142,52 +161,47 @@ function analyzeHand(landmarks2D, worldLandmarks, aspect) {
   const palmWidth = dist3(indexMcp, pinkyMcp, xScale);
   const palmScale = Math.max(0.65 * palmLength + 0.35 * palmWidth, 1e-4);
 
-  // 掌心质心
-  const palmCenter = { x: 0, y: 0, z: 0 };
-  for (const idx of PALM_ANCHOR_INDICES) {
-    palmCenter.x += lm[idx].x;
-    palmCenter.y += lm[idx].y;
-    palmCenter.z += lm[idx].z || 0;
-  }
-  palmCenter.x /= PALM_ANCHOR_INDICES.length;
-  palmCenter.y /= PALM_ANCHOR_INDICES.length;
-  palmCenter.z /= PALM_ANCHOR_INDICES.length;
-
-  // 四指独立伸展度 + 整体开合双指标
+  // 四指独立伸展度（基于真实人体解剖学比例的三指标融合，天然兼容任意远近与手掌大小）
   const fingers = { thumb: 0, index: 0, middle: 0, ring: 0, pinky: 0 };
-  let fourTipDistSum = 0;
-  let fourCurlSum = 0;
+  let fourFingerExtSum = 0;
 
   for (const f of FOUR_FINGERS) {
-    const tipToPalmNorm = dist3(lm[f.tip], palmCenter, xScale) / palmScale;
-    const tipToWrist = dist3(lm[f.tip], wrist, xScale);
-    const pipToWrist = Math.max(dist3(lm[f.pip], wrist, xScale), 1e-4);
+    const mcp = lm[f.mcp];
+    const pip = lm[f.pip];
+    const tip = lm[f.tip];
+
+    const tipToWrist = dist3(tip, wrist, xScale);
+    const pipToWrist = Math.max(dist3(pip, wrist, xScale), 1e-4);
+
+    // 指标 A：每指 tipToWrist / pipToWrist 伸展比（握拳 <= 0.90，自然伸直 1.22 ~ 1.30）
     const ratio = tipToWrist / pipToWrist;
+    const ratioScore = clamp((ratio - 0.90) / (1.22 - 0.90), 0, 1);
 
-    fourTipDistSum += tipToPalmNorm;
-    const curlScore = clamp((ratio - 1.0) / (1.54 - 1.0), 0, 1);
-    fourCurlSum += curlScore;
+    // 指标 B：每指 tipToWrist / palmScale 腕指比（按各指解剖长度系数归一）
+    const wristTipFactor = tipToWrist / palmScale / f.wristTipRef;
+    const wristTipScore = clamp((wristTipFactor - 0.58) / (0.94 - 0.58), 0, 1);
 
-    const distExt = clamp((tipToPalmNorm - 0.84) / (1.68 - 0.84), 0, 1);
-    const curlExt = clamp((ratio - 1.02) / (1.52 - 1.02), 0, 1);
-    fingers[f.key] = 0.56 * curlExt + 0.44 * distExt;
+    // 指标 C：PIP 指节 3D 伸直余弦（握拳弯曲 <= 0.25，自然伸直 >= 0.88）
+    const straightCos = straightCosine(mcp, pip, tip, xScale);
+    const straightScore = clamp((straightCos - 0.25) / (0.88 - 0.25), 0, 1);
+
+    const fingerExt = 0.45 * ratioScore + 0.30 * wristTipScore + 0.25 * straightScore;
+    fingers[f.key] = fingerExt;
+    fourFingerExtSum += fingerExt;
   }
 
-  const avgFourTipNorm = fourTipDistSum / FOUR_FINGERS.length;
-  const distScore = clamp((avgFourTipNorm - 0.82) / (1.72 - 0.82), 0, 1);
-  const fourFingerCurlScore = fourCurlSum / FOUR_FINGERS.length;
+  const fourFingerMean = fourFingerExtSum / FOUR_FINGERS.length;
 
-  // 拇指张开分（拇指尖4到小指根17 / 掌宽 + 拇指尖4到食指根5 / palmScale）
+  // 拇指伸展度（拇指尖4到小指根17 / 掌宽 + 拇指尖4到食指根5 / palmScale）
   const thumbSpread = dist3(lm[4], pinkyMcp, xScale) / Math.max(palmWidth, 1e-4);
-  const thumbScore = clamp((thumbSpread - 1.02) / (1.78 - 1.02), 0, 1);
+  const thumbScore = clamp((thumbSpread - 0.95) / (1.52 - 0.95), 0, 1);
   const thumbFromIndex = dist3(lm[4], indexMcp, xScale) / palmScale;
-  const thumbOutScore = clamp((thumbFromIndex - 0.44) / (1.02 - 0.44), 0, 1);
+  const thumbOutScore = clamp((thumbFromIndex - 0.38) / (0.80 - 0.38), 0, 1);
   fingers.thumb = 0.55 * thumbScore + 0.45 * thumbOutScore;
 
-  const combinedCurl = 0.84 * fourFingerCurlScore + 0.16 * thumbScore;
-  const combined = 0.56 * distScore + 0.44 * combinedCurl;
-  const openness = clamp((combined - 0.04) / 0.92, 0, 1);
-
+  // 整体开合度：四指均值 (0.86) + 拇指 (0.14)，两端轻量死区吸附（自然握拳=0%，自然张掌=100%）
+  const rawOpenness = 0.86 * fourFingerMean + 0.14 * fingers.thumb;
+  const openness = clamp((rawOpenness - 0.06) / 0.84, 0, 1);
   // 拇指尖(4)与食指尖(8)归一化捏合距离
   const pinchDist = dist3(lm[4], lm[8], xScale) / palmScale;
 

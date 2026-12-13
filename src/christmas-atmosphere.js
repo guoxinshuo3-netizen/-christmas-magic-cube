@@ -269,7 +269,7 @@ export class ChristmasAtmosphere {
 
       const isBokehFlake = layer < 0.14 || layer > 0.78;
       types[i] = isBokehFlake ? 1.0 : 0.0;
-      sizes[i] = isBokehFlake ? 16.0 + Math.random() * 22.0 : 12.0 + Math.random() * 18.0;
+      sizes[i] = isBokehFlake ? 9.5 + Math.random() * 11.5 : 8.5 + Math.random() * 11.5;
       speeds[i] = 0.35 + Math.random() * 0.65;
       phases[i] = Math.random() * Math.PI * 2;
     }
@@ -354,14 +354,14 @@ export class ChristmasAtmosphere {
           gl_Position = projectionMatrix * mvPosition;
 
           float depth = max(-mvPosition.z, 1.2);
-          float depthFade = (1.0 - smoothstep(6.5, 26.0, depth)) * smoothstep(1.2, 3.0, depth);
+          float depthFade = (1.0 - smoothstep(6.5, 26.0, depth)) * smoothstep(2.4, 4.6, depth);
           float verticalFade = 1.0 - smoothstep(5.8, 8.0, abs(p.y));
 
           vRot = aPhase + uTime * (0.35 + aSpeed * 0.45 + gustAbs * 0.9) * (aPhase > 3.14 ? 1.0 : -1.0);
           vType = aType;
-          vAlpha = depthFade * verticalFade * (aType > 0.5 ? 0.42 : 0.78) * (1.0 + gustAbs * 0.25);
+          vAlpha = depthFade * verticalFade * (aType > 0.5 ? 0.24 : 0.64) * (1.0 + gustAbs * 0.25);
 
-          gl_PointSize = clamp((aSize * uPixelRatio) * (5.8 / depth), 2.5, 42.0);
+          gl_PointSize = clamp((aSize * uPixelRatio) * (4.8 / depth), 2.0, 22.0);
         }
       `,
       fragmentShader: /* glsl */ `
@@ -541,10 +541,11 @@ export class ChristmasAtmosphere {
           gl_Position = projectionMatrix * mvPosition;
 
           float breathe = 0.58 + 0.42 * sin(uTime * (0.75 + aColorIdx * 0.65) + aPhase * 2.0);
+          float farFade = smoothstep(10.5, 16.5, -mvPosition.z);
           vColorIdx = aColorIdx;
-          vAlpha = breathe * 0.24;
+          vAlpha = breathe * 0.18 * farFade;
 
-          gl_PointSize = clamp((aSize * uPixelRatio) * (8.5 / max(-mvPosition.z, 2.0)), 8.0, 96.0);
+          gl_PointSize = clamp((aSize * uPixelRatio) * (7.0 / max(-mvPosition.z, 4.0)), 6.0, 56.0);
         }
       `,
       fragmentShader: /* glsl */ `
@@ -660,9 +661,10 @@ export class ChristmasAtmosphere {
     this.bokehUniforms.uOpenness.value = openness;
     this.bokehPoints.rotation.y += (0.012 + this.gustStrength * 0.045) * dt;
 
-    // 底部霜雪星阵光环随开合度优雅舒展与发光
+    // 底部霜雪星阵光环随开合度优雅下沉与舒展，托举 2.08x 巨型圣诞树与悬浮照片星轨
     const ease = THREE.MathUtils.smoothstep(openness, 0.0, 1.0);
-    const floorScale = THREE.MathUtils.lerp(0.86, 1.18, ease);
+    const floorScale = THREE.MathUtils.lerp(0.86, 1.32, ease);
+    this.floorGroup.position.y = THREE.MathUtils.lerp(-2.18, -2.38, ease);
     this.floorGroup.scale.setScalar(floorScale);
     this.floorGroup.rotation.y -= (0.045 + ease * 0.06 + Math.abs(this.gustStrength) * 0.14) * dt;
     this.outerFloorRing.rotation.z += (0.14 + Math.abs(this.gustStrength) * 0.25) * dt;
