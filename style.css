@@ -95,6 +95,21 @@ body {
   touch-action: none;
 }
 
+/* 点击悬浮照片特写时的柔和电影聚光暗角（不阻挡任何点击） */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 48%, rgba(4, 6, 12, 0) 32%, rgba(3, 5, 11, 0.56) 100%);
+  opacity: 0;
+  transition: opacity 0.42s ease;
+}
+
+body.photo-focused::after {
+  opacity: 1;
+}
 #scene-canvas.dragging {
   cursor: grabbing;
 }
@@ -1160,21 +1175,47 @@ body.immersive .hud-bottom {
 
 @media (max-width: 740px) {
   .hud-top {
-    top: 10px;
+    top: 8px;
     left: 10px;
     right: 10px;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px;
   }
 
   .hud-left-col {
     flex: 1 1 100%;
     max-width: 100%;
+    gap: 5px;
   }
 
   .status-panel {
     width: 100%;
-    padding: 9px 12px 10px;
+    padding: 7px 11px 8px;
+    gap: 5px;
+    border-radius: 13px;
+    background: rgba(11, 11, 16, 0.44);
+  }
+
+  .brand-text h1 {
+    font-size: 14px;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .status-pill {
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+
+  .readout-value {
+    font-size: 12px;
+  }
+
+  .guide-toggle-btn {
+    padding: 4px 9px;
+    font-size: 11px;
   }
 
   .hud-actions {
@@ -1186,24 +1227,57 @@ body.immersive .hud-bottom {
 
   .hud-actions .glass-action-btn {
     white-space: nowrap;
-    padding: 5px 10px;
-    font-size: 11.5px;
+    padding: 4px 9px;
+    font-size: 11px;
     gap: 5px;
   }
 
   .hud-bottom {
-    bottom: 10px;
+    bottom: 8px;
     width: calc(100vw - 20px);
+    gap: 4px;
   }
 
   .control-dock {
-    padding: 8px 11px;
-    gap: 9px;
+    padding: 7px 10px;
+    gap: 7px;
+    border-radius: 14px;
+    background: rgba(11, 11, 16, 0.48);
+  }
+
+  .dock-primary {
+    width: 100%;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .btn-primary {
+    padding: 6px 11px;
+    font-size: 12px;
+  }
+
+  .btn-ghost {
+    padding: 5px 8px;
+    font-size: 11.5px;
+  }
+
+  .dock-slider {
+    width: 100%;
+    min-width: 0;
+  }
+
+  /* 手机端未开启摄像头时自动隐藏摄像头专属开关，释放约 20% 纵深舞台视野 */
+  body:not(.camera-active) .dock-toggles {
+    display: none;
   }
 
   .dock-toggles {
+    width: 100%;
+    justify-content: center;
     border-left: none;
     padding-left: 0;
+    padding-top: 2px;
+    gap: 14px;
   }
 
   .micro-hint {
@@ -1211,8 +1285,8 @@ body.immersive .hud-bottom {
   }
 
   .pip-panel {
-    width: 188px;
-    right: 12px;
+    width: 184px;
+    right: 10px;
   }
 }
 

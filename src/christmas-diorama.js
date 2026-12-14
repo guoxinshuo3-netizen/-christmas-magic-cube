@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { createSoftGlowTexture, createStarburstTexture } from './christmas-textures.js?v=20261214-3';
+import {
+  createSoftGlowTexture,
+  createStarburstTexture,
+  createFirNeedleTextures,
+  createCandyCaneTexture,
+} from './christmas-textures.js?v=20261214-4';
 
 const MAX_FILAMENTS = 10;
 
@@ -344,6 +349,57 @@ export class ChristmasDiorama {
       box.rotation.y = g.rotY;
       this.pedestalGroup.add(box);
     }
+
+    // 6. 树下 3 根经典红白金螺旋圣诞糖果拐杖（Candy Cane）+ 4 颗雪落小松果
+    const caneCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, 0.13, 0),
+      new THREE.Vector3(0.012, 0.165, 0),
+      new THREE.Vector3(0.036, 0.172, 0),
+      new THREE.Vector3(0.052, 0.152, 0),
+      new THREE.Vector3(0.054, 0.128, 0),
+    ]);
+    const caneGeom = new THREE.TubeGeometry(caneCurve, 28, 0.0115, 8, false);
+    const caneTex = createCandyCaneTexture();
+    const caneMat = new THREE.MeshPhysicalMaterial({
+      map: caneTex,
+      roughness: 0.24,
+      metalness: 0.06,
+      clearcoat: 0.72,
+      clearcoatRoughness: 0.14,
+    });
+    const caneSpecs = [
+      { pos: [0.11, 0.085, 0.34], rot: [0.16, 0.45, -0.26] },
+      { pos: [-0.33, 0.072, -0.02], rot: [-0.14, -1.2, 0.24] },
+      { pos: [0.22, 0.075, -0.27], rot: [0.18, 2.35, -0.22] },
+    ];
+    for (const cs of caneSpecs) {
+      const cane = new THREE.Mesh(caneGeom, caneMat);
+      cane.position.set(...cs.pos);
+      cane.rotation.set(...cs.rot);
+      this.pedestalGroup.add(cane);
+    }
+
+    const coneGeom = new THREE.IcosahedronGeometry(0.026, 1);
+    coneGeom.scale(0.86, 1.32, 0.86);
+    const coneMat = new THREE.MeshStandardMaterial({
+      color: 0x5c361e,
+      roughness: 0.84,
+      metalness: 0.08,
+      flatShading: true,
+    });
+    const conePositions = [
+      [-0.12, 0.11, 0.31, 0.4, 0.3, 0.2],
+      [0.35, 0.08, 0.09, -0.3, 0.9, 0.5],
+      [-0.24, 0.09, -0.25, 0.5, -0.4, -0.3],
+      [0.06, 0.09, 0.37, 0.2, 1.1, -0.4],
+    ];
+    for (const [cx, cy, cz, rx, ry, rz] of conePositions) {
+      const pineCone = new THREE.Mesh(coneGeom, coneMat);
+      pineCone.position.set(cx, cy, cz);
+      pineCone.rotation.set(rx, ry, rz);
+      this.pedestalGroup.add(pineCone);
+    }
   }
 
   _buildChristmasTree() {
@@ -360,13 +416,18 @@ export class ChristmasDiorama {
     trunk.position.y = -0.40;
     this.treeGroup.add(trunk);
 
-    // 深翠冷杉材质（浓郁翠绿层次分明，平滑支持红金暖夜 <-> 极光冰雪）
+    // 深翠冷杉松针材质（程序化松针纹路 + 凹凸立体针叶质感，平滑支持红金暖夜 <-> 极光冰雪）
+    const firNeedleTex = createFirNeedleTextures();
     this.firMat = new THREE.MeshStandardMaterial({
-      color: 0x0f633a,
-      roughness: 0.70,
+      color: 0x116b3f,
+      map: firNeedleTex.map,
+      bumpMap: firNeedleTex.bumpMap,
+      bumpScale: 0.022,
+      roughnessMap: firNeedleTex.roughnessMap,
+      roughness: 0.72,
       metalness: 0.05,
       emissive: 0x052414,
-      emissiveIntensity: 0.14,
+      emissiveIntensity: 0.13,
     });
 
     // 6 层丰茂雕琢波浪冷杉树冠 + 细腻哑光积雪裙边
@@ -497,6 +558,90 @@ export class ChristmasDiorama {
       cap.position.y = 0.032;
       holder.add(sphere, cap);
       this.treeGroup.add(holder);
+    }
+
+    // 高定圣诞树精致 3D 挂饰组合：10 枚立体蝴蝶结 + 8 枚金色圣诞小铃铛 + 6 枚八角星吊坠
+    const bowLoopGeom = new THREE.TorusGeometry(0.024, 0.0085, 8, 16);
+    const bowKnotGeom = new THREE.SphereGeometry(0.012, 10, 10);
+    const bowTailGeom = new THREE.BoxGeometry(0.011, 0.042, 0.005);
+    this.bowOrnamentMat = new THREE.MeshPhysicalMaterial({
+      color: 0xc91d3b,
+      roughness: 0.36,
+      metalness: 0.25,
+      clearcoat: 0.55,
+      clearcoatRoughness: 0.22,
+    });
+    for (let i = 0; i < 10; i++) {
+      const u = 0.10 + (i / 9) * 0.72;
+      const y = THREE.MathUtils.lerp(-0.29, 0.56, u);
+      const r = THREE.MathUtils.lerp(0.51, 0.175, Math.pow(u, 0.94));
+      const theta = i * 2.399963 + 1.65;
+
+      const bow = new THREE.Group();
+      bow.position.set(Math.cos(theta) * r, y, Math.sin(theta) * r);
+      bow.lookAt(Math.cos(theta) * (r + 1), y + 0.08, Math.sin(theta) * (r + 1));
+      const mat = i % 2 === 0 ? this.bowOrnamentMat : this.goldMat;
+
+      const leftLoop = new THREE.Mesh(bowLoopGeom, mat);
+      leftLoop.position.set(-0.020, 0.004, 0);
+      leftLoop.scale.set(1.15, 0.78, 0.65);
+      const rightLoop = new THREE.Mesh(bowLoopGeom, mat);
+      rightLoop.position.set(0.020, 0.004, 0);
+      rightLoop.scale.set(1.15, 0.78, 0.65);
+      const knot = new THREE.Mesh(bowKnotGeom, this.goldMat);
+      const tailL = new THREE.Mesh(bowTailGeom, mat);
+      tailL.position.set(-0.013, -0.026, -0.002);
+      tailL.rotation.z = 0.28;
+      const tailR = new THREE.Mesh(bowTailGeom, mat);
+      tailR.position.set(0.013, -0.026, -0.002);
+      tailR.rotation.z = -0.28;
+      bow.add(leftLoop, rightLoop, knot, tailL, tailR);
+      bow.scale.setScalar(THREE.MathUtils.lerp(1.08, 0.76, u));
+      this.treeGroup.add(bow);
+    }
+
+    // 8 枚金色圣诞小铃铛（钟身 + 细环底沿 + 铃锤）
+    const bellProfile = [
+      new THREE.Vector2(0.0, 0.026),
+      new THREE.Vector2(0.011, 0.024),
+      new THREE.Vector2(0.016, 0.012),
+      new THREE.Vector2(0.024, -0.012),
+      new THREE.Vector2(0.029, -0.020),
+      new THREE.Vector2(0.025, -0.022),
+      new THREE.Vector2(0.018, -0.012),
+    ];
+    const bellGeom = new THREE.LatheGeometry(bellProfile, 16);
+    const clapperGeom = new THREE.SphereGeometry(0.0075, 8, 8);
+    for (let i = 0; i < 8; i++) {
+      const u = 0.08 + (i / 7) * 0.56;
+      const y = THREE.MathUtils.lerp(-0.31, 0.36, u);
+      const r = THREE.MathUtils.lerp(0.515, 0.265, Math.pow(u, 0.94));
+      const theta = i * 2.399963 + 2.85;
+
+      const bellHolder = new THREE.Group();
+      bellHolder.position.set(Math.cos(theta) * r, y, Math.sin(theta) * r);
+      bellHolder.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.16;
+      const bellMesh = new THREE.Mesh(bellGeom, this.goldMat);
+      const clapper = new THREE.Mesh(clapperGeom, this.goldMat);
+      clapper.position.y = -0.023;
+      bellHolder.add(bellMesh, clapper);
+      bellHolder.scale.setScalar(THREE.MathUtils.lerp(1.05, 0.82, u));
+      this.treeGroup.add(bellHolder);
+    }
+
+    // 6 枚微雕金色八角星吊坠（点缀中上层树冠）
+    const miniStarGeom = createBethlehemStarGeometry(0.036, 0.020, 0.009, 0.010);
+    for (let i = 0; i < 6; i++) {
+      const u = 0.32 + (i / 5) * 0.52;
+      const y = THREE.MathUtils.lerp(-0.06, 0.60, u);
+      const r = THREE.MathUtils.lerp(0.39, 0.155, Math.pow(u, 0.94));
+      const theta = i * 2.399963 + 4.15;
+
+      const charm = new THREE.Mesh(miniStarGeom, this.goldMat);
+      charm.position.set(Math.cos(theta) * r, y, Math.sin(theta) * r);
+      charm.lookAt(Math.cos(theta) * (r + 1), y, Math.sin(theta) * (r + 1));
+      charm.scale.setScalar(THREE.MathUtils.lerp(1.0, 0.72, (u - 0.32) / 0.52));
+      this.treeGroup.add(charm);
     }
   }
 
@@ -927,7 +1072,9 @@ export class ChristmasDiorama {
     for (const b of this.baubleMaterials) {
       b.mat.color.copy(b.warm).lerp(b.ice, mix);
     }
-
+    if (this.bowOrnamentMat) {
+      this.bowOrnamentMat.color.set('#c91d3b').lerp(new THREE.Color('#6366f1'), mix);
+    }
     // 螺旋流光星带、星尘与引力丝色调
     this.helixRibbonUniforms.uColorA.value.set('#ffd97a').lerp(new THREE.Color('#6eeeff'), mix);
     this.helixRibbonUniforms.uColorB.value.set('#fff5d4').lerp(new THREE.Color('#e8faff'), mix);

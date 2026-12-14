@@ -8,11 +8,12 @@ import {
   createFaceEmblemTextures,
   createInnerSilkTextures,
   createRibbonTextures,
-} from './christmas-textures.js?v=20261214-3';
-import { ChristmasDiorama } from './christmas-diorama.js?v=20261214-3';
-import { FloatingPhotoOrbit } from './photo-orbit.js?v=20261214-3';
-import { ChristmasAtmosphere, createChristmasStudioEnv } from './christmas-atmosphere.js?v=20261214-3';
-import { ChristmasFireworkSystem, MagicWandSystem } from './christmas-magic-fx.js?v=20261214-3';
+  createSoftGlowTexture,
+} from './christmas-textures.js?v=20261214-4';
+import { ChristmasDiorama } from './christmas-diorama.js?v=20261214-4';
+import { FloatingPhotoOrbit } from './photo-orbit.js?v=20261214-4';
+import { ChristmasAtmosphere, createChristmasStudioEnv } from './christmas-atmosphere.js?v=20261214-4';
+import { ChristmasFireworkSystem, MagicWandSystem } from './christmas-magic-fx.js?v=20261214-4';
 
 const FACE_SPECS = [
   { id: 'front', axis: '+Z', normal: [0, 0, 1], rotation: [0, 0, 0], phase: 0.0, speedMul: 1.04, distMul: 1.0, role: 'side' },
@@ -463,6 +464,7 @@ export class CubeScene {
     this._initAtmosphere();
     this._initGiftBoxAssembly();
     this._initShellDissolveSparks();
+    this._initUnboxRevealFx();
     const initDpr = this._getRenderPixelRatio();
     this.diorama.setPixelRatio(initDpr);
     this.atmosphere.setPixelRatio(initDpr);
@@ -1006,6 +1008,54 @@ export class CubeScene {
     this.boxSpinGroup.add(this.dissolveSparks);
   }
 
+  /**
+   * 开箱破壳瞬间的「高潮演出」：礼盒缝隙透出的暖金光潮 + 水平扩张双层星尘冲击波纹
+   */
+  _initUnboxRevealFx() {
+    this._unboxWaveTriggered = false;
+    this._unboxWaveLife = 0;
+    this._unboxWaveDuration = 1.15;
+
+    const glowTex = createSoftGlowTexture();
+    this.unboxGlowMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0xffd782,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.unboxGlowSprite = new THREE.Sprite(this.unboxGlowMat);
+    this.unboxGlowSprite.visible = false;
+    this.boxSpinGroup.add(this.unboxGlowSprite);
+
+    this.unboxWaveGroup = new THREE.Group();
+    this.unboxWaveGroup.visible = false;
+    this.boxSpinGroup.add(this.unboxWaveGroup);
+
+    this.unboxWaveMatA = new THREE.MeshBasicMaterial({
+      color: 0xffe4a0,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.unboxWaveRingA = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.022, 10, 84), this.unboxWaveMatA);
+    this.unboxWaveRingA.rotation.x = Math.PI / 2;
+    this.unboxWaveGroup.add(this.unboxWaveRingA);
+
+    this.unboxWaveMatB = new THREE.MeshBasicMaterial({
+      color: 0xffc664,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.unboxWaveRingB = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.014, 10, 72), this.unboxWaveMatB);
+    this.unboxWaveRingB.rotation.set(Math.PI / 2 + 0.24, 0.18, 0);
+    this.unboxWaveGroup.add(this.unboxWaveRingB);
+  }
+
   _initInteraction() {
     this._onPointerDown = (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -1242,7 +1292,11 @@ export class CubeScene {
       this.dissolveUniforms.uColorA.value.set('#ffdf86').lerp(new THREE.Color('#74eeff'), mix);
       this.dissolveUniforms.uColorB.value.set('#fff7dc').lerp(new THREE.Color('#edfaff'), mix);
     }
-
+    if (this.unboxGlowMat) {
+      this.unboxGlowMat.color.set('#ffd782').lerp(new THREE.Color('#7ceeff'), mix);
+      this.unboxWaveMatA.color.set('#ffe4a0').lerp(new THREE.Color('#bdf6ff'), mix);
+      this.unboxWaveMatB.color.set('#ffc664').lerp(new THREE.Color('#66d8ff'), mix);
+    }
     this.keyLight.color.copy(p.keyWarm).lerp(p.keyIce, mix);
     this.rimLight.color.copy(p.rimWarm).lerp(p.rimIce, mix);
     this.fillLight.color.copy(p.fillWarm).lerp(p.fillIce, mix);
@@ -1494,7 +1548,7 @@ export class CubeScene {
       }
     }
 
-    this.fireworks.trigger(worldOrigin, intensity);
+    this.fireworks.trigger(worldOrigin, intensity, this.camera);
     this.diorama.pulseMagic(Math.min(1.2, 0.85 * intensity));
     this.bloomPulse = Math.min(0.14, Math.max(this.bloomPulse, 0.09 * intensity));
   }
@@ -1553,16 +1607,16 @@ export class CubeScene {
     const rightPos = cameraRight.clone().multiplyScalar(1.85).add(new THREE.Vector3(0, 1.05, -0.15));
     const apexPos = new THREE.Vector3(0, 1.75, 0.1);
 
-    this.fireworks.trigger(leftPos, 1.28);
+    this.fireworks.trigger(leftPos, 1.28, this.camera);
     this._burstTimers.push(
       window.setTimeout(() => {
-        this.fireworks.trigger(rightPos, 1.28);
+        this.fireworks.trigger(rightPos, 1.28, this.camera);
         this.diorama.pulseMagic(1.25);
       }, 170)
     );
     this._burstTimers.push(
       window.setTimeout(() => {
-        this.fireworks.trigger(apexPos, 1.45);
+        this.fireworks.trigger(apexPos, 1.45, this.camera);
         this.diorama.pulseMagic(1.55);
         this.bloomPulse = Math.max(this.bloomPulse, 0.16);
       }, 350)
@@ -1748,6 +1802,48 @@ export class CubeScene {
       this.dissolveUniforms.uDissolve.value = THREE.MathUtils.smoothstep(open, 0.02, 0.62);
       this.dissolveUniforms.uEnergy.value = sparkEnergy;
     }
+    // 5c. 开箱破壳瞬间金色缝隙光潮与星尘扩散波纹（在 open 跨过 0.14 时触发一次，完全合拢后复位）
+    if (open < 0.05) {
+      this._unboxWaveTriggered = false;
+    } else if (!this._unboxWaveTriggered && open >= 0.14) {
+      this._unboxWaveTriggered = true;
+      this._unboxWaveLife = 0.0001;
+      this.unboxWaveGroup.visible = true;
+      this.diorama.pulseMagic(0.68);
+      this.bloomPulse = Math.max(this.bloomPulse, 0.08);
+    }
+
+    if (this.unboxGlowSprite) {
+      const seamGlow =
+        THREE.MathUtils.smoothstep(open, 0.015, 0.22) *
+        (1.0 - THREE.MathUtils.smoothstep(open, 0.26, 0.54));
+      this.unboxGlowSprite.visible = seamGlow > 0.005;
+      if (this.unboxGlowSprite.visible) {
+        this.unboxGlowMat.opacity = seamGlow * 0.52;
+        const gScale = 1.65 + open * 3.1;
+        this.unboxGlowSprite.scale.set(gScale, gScale, 1);
+      }
+    }
+
+    if (this._unboxWaveLife > 0 && this.unboxWaveGroup) {
+      this._unboxWaveLife += dt;
+      if (this._unboxWaveLife >= this._unboxWaveDuration) {
+        this._unboxWaveLife = 0;
+        this.unboxWaveGroup.visible = false;
+        this.unboxWaveMatA.opacity = 0;
+        this.unboxWaveMatB.opacity = 0;
+      } else {
+        const wt = this._unboxWaveLife / this._unboxWaveDuration;
+        const easeW = 1 - Math.pow(1 - wt, 2.6);
+        const fadeW = Math.pow(1 - wt, 1.55);
+        this.unboxWaveRingA.scale.setScalar(0.85 + easeW * 3.15);
+        this.unboxWaveRingB.scale.setScalar(0.75 + easeW * 2.55);
+        this.unboxWaveRingB.rotation.z = wt * 1.4;
+        this.unboxWaveGroup.position.y = easeW * 0.36;
+        this.unboxWaveMatA.opacity = fadeW * 0.72;
+        this.unboxWaveMatB.opacity = fadeW * 0.55;
+      }
+    }
 
     // 6. 更新炫酷不规则 3D 悬浮照片星轨（破壳螺旋飞出 + 公转波浪悬浮 + 点击特写飞行）
     this.photoOrbit.update(this.elapsed, dt, open, this.camera);
@@ -1755,11 +1851,10 @@ export class CubeScene {
     // 7. 更新巨型圣诞树奇境（2.08× 成长绽放 + 双螺旋流光星带 + 引力丝连接悬浮照片）
     this.diorama.update(this.elapsed, dt, open, this.photoOrbit.getAnchors());
 
-    // 8. 更新 3D 圣诞星尘礼花与食指魔法棒，并将魔法棒局部风场传递给飘雪氛围系统
+    // 8. 更新 3D 圣诞星尘礼花与食指魔法棒（传入相机供 3D 连续丝带光轨面向视角），并将风场传递给飘雪氛围系统
     this.fireworks.update(this.elapsed, dt);
-    this.magicWand.update(this.elapsed, dt);
+    this.magicWand.update(this.elapsed, dt, this.camera);
     this.atmosphere.setMagicWandField(this.magicWand.getWorldPosition(), this.magicWand.getStrength());
-
     // 9. 更新 360° 极光雪夜氛围（穹顶极光、3D 六瓣雪花、霜雪星阵、远景 Bokeh）
     this.atmosphere.update(this.elapsed, dt, open);
 

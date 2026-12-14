@@ -2305,3 +2305,125 @@ export function createCardHaloTexture() {
 
   return toTexture(canvas, { srgb: true, anisotropy: 4 });
 }
+
+/**
+ * 11) 圣诞冷杉树冠程序化松针织理 PBR 贴图组（512×512 无缝平铺）
+ *     - albedo: 中性明暗松针簇（供 firMat.color 平滑染成红金深翠 <-> 极光冰青）
+ *     - bumpMap: 层次分明的向下羽状针叶凹凸
+ *     - roughnessMap: 松针尖端微哑光与叶隙微润对比
+ */
+export function createFirNeedleTextures() {
+  const size = 512;
+  const albedo = makeCanvas(size);
+  const bump = makeCanvas(size);
+  const rough = makeCanvas(size);
+
+  const actx = albedo.ctx;
+  const bctx = bump.ctx;
+  const rctx = rough.ctx;
+
+  actx.fillStyle = '#c6c6c6';
+  actx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#5c5c5c';
+  bctx.fillRect(0, 0, size, size);
+  rctx.fillStyle = '#c4c4c4';
+  rctx.fillRect(0, 0, size, size);
+
+  let seed = 31337;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  actx.lineCap = 'round';
+  bctx.lineCap = 'round';
+  rctx.lineCap = 'round';
+
+  // 绘制约 1800 根向下辐射的羽状松针簇（边界环绕平铺，无缝无接缝）
+  for (let i = 0; i < 1800; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 12 + rand() * 24;
+    const spread = (rand() - 0.5) * 0.92;
+    const angle = Math.PI * 0.5 + spread;
+    const dx = Math.cos(angle) * len;
+    const dy = Math.sin(angle) * len;
+    const lw = 1.4 + rand() * 1.8;
+
+    const shade = 148 + Math.floor(rand() * 98);
+    const bumpVal = 120 + Math.floor(rand() * 125);
+    const roughVal = 160 + Math.floor(rand() * 68);
+
+    const aStroke = `rgba(${shade}, ${Math.min(255, shade + 10)}, ${shade}, 0.62)`;
+    const bStroke = `rgb(${bumpVal}, ${bumpVal}, ${bumpVal})`;
+    const rStroke = `rgb(${roughVal}, ${roughVal}, ${roughVal})`;
+
+    for (const ox of [-size, 0, size]) {
+      const sx = x + ox;
+      if (sx + len < 0 || sx - len > size) continue;
+      for (const oy of [-size, 0, size]) {
+        const sy = y + oy;
+        if (sy + len < 0 || sy - len > size) continue;
+
+        actx.strokeStyle = aStroke;
+        actx.lineWidth = lw;
+        actx.beginPath();
+        actx.moveTo(sx, sy);
+        actx.lineTo(sx + dx, sy + dy);
+        actx.stroke();
+
+        bctx.strokeStyle = bStroke;
+        bctx.lineWidth = lw * 1.1;
+        bctx.beginPath();
+        bctx.moveTo(sx, sy);
+        bctx.lineTo(sx + dx, sy + dy);
+        bctx.stroke();
+
+        rctx.strokeStyle = rStroke;
+        rctx.lineWidth = lw;
+        rctx.beginPath();
+        rctx.moveTo(sx, sy);
+        rctx.lineTo(sx + dx, sy + dy);
+        rctx.stroke();
+      }
+    }
+  }
+
+  const wrapAniso = { srgb: true, repeat: true, anisotropy: 4 };
+  const map = toTexture(albedo.canvas, wrapAniso);
+  const bumpMap = toTexture(bump.canvas, { srgb: false, repeat: true, anisotropy: 4 });
+  const roughnessMap = toTexture(rough.canvas, { srgb: false, repeat: true, anisotropy: 4 });
+  map.repeat.set(4, 2);
+  bumpMap.repeat.set(4, 2);
+  roughnessMap.repeat.set(4, 2);
+
+  return { map, bumpMap, roughnessMap };
+}
+
+/**
+ * 12) 树下迷你红白金螺旋圣诞糖果拐杖（Candy Cane）贴图（256×256 无缝斜纹）
+ */
+export function createCandyCaneTexture() {
+  const size = 256;
+  const { canvas, ctx } = makeCanvas(size);
+
+  ctx.fillStyle = '#ece6da';
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.save();
+  ctx.translate(size * 0.5, size * 0.5);
+  ctx.rotate(-Math.PI / 4);
+  const span = size * 2;
+  const step = 42;
+  for (let x = -span; x < span; x += step) {
+    ctx.fillStyle = '#be1e38';
+    ctx.fillRect(x, -span, 18, span * 2);
+    ctx.fillStyle = '#d9b15e';
+    ctx.fillRect(x + 21, -span, 4, span * 2);
+  }
+  ctx.restore();
+
+  const tex = toTexture(canvas, { srgb: true, repeat: true, anisotropy: 4 });
+  tex.repeat.set(2, 4);
+  return tex;
+}

@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { createStarburstTexture, createSoftGlowTexture } from './christmas-textures.js?v=20261214-3';
+import { createStarburstTexture, createSoftGlowTexture } from './christmas-textures.js?v=20261214-4';
 
 const FIREWORK_SLOTS = 6;
 const PARTICLES_PER_FIREWORK = 280;
 const TOTAL_FIREWORK_PARTICLES = FIREWORK_SLOTS * PARTICLES_PER_FIREWORK;
 
-const WAND_TRAIL_COUNT = 320;
+const WAND_TRAIL_COUNT = 480;
 
 const WARM_FIREWORK_PALETTE = [
   new THREE.Color('#ffe28a'), // 香槟暖金
@@ -210,11 +210,14 @@ export class ChristmasFireworkSystem {
   }
 
   /**
-   * 在指定 3D 坐标绽放一朵双层（球形 + 旋转螺旋环）圣诞星尘礼花
+   * 在指定 3D 坐标绽放圣诞星尘礼花（自动轮换：经典双层菊花球 / 六角冰晶雪花弹 / 浪漫 3D 爱心弹）
    */
-  trigger(origin = null, intensity = 1.0) {
+  trigger(origin = null, intensity = 1.0, camera = null) {
     const slot = this.nextSlot;
     this.nextSlot = (this.nextSlot + 1) % FIREWORK_SLOTS;
+    this._patternCounter = ((this._patternCounter || 0) + 1) % 3;
+    // 轮换礼花造型：0 = 六角雪花弹, 1 = 浪漫爱心弹, 2 = 经典双层球形菊花弹
+    const pattern = this._patternCounter === 0 ? 'snowflake' : this._patternCounter === 1 ? 'heart' : 'sphere';
 
     // 默认在礼盒四周与树冠上方的绝佳构图区域随机绽放
     let ox;
@@ -233,23 +236,32 @@ export class ChristmasFireworkSystem {
     }
 
     const startIdx = slot * PARTICLES_PER_FIREWORK;
-    const sphereCount = Math.floor(PARTICLES_PER_FIREWORK * 0.66); // 184 颗球形主爆
-    const spiralCount = PARTICLES_PER_FIREWORK - sphereCount;      // 96 颗倾斜螺旋花冠
+    const sphereCount = Math.floor(PARTICLES_PER_FIREWORK * 0.66); // 184 颗主形体
+    const spiralCount = PARTICLES_PER_FIREWORK - sphereCount;      // 96 颗伴生星环/核心点缀
 
-    // 为螺旋花冠生成随机倾斜正交基
-    this._tiltNormal.set(
-      (Math.random() - 0.5) * 1.2,
-      1.0,
-      (Math.random() - 0.5) * 1.2
-    ).normalize();
-    if (Math.abs(this._tiltNormal.x) < 0.8) {
-      this._axisA.set(1, 0, 0).cross(this._tiltNormal).normalize();
+    // 雪花/爱心烟花朝向相机平面展开，确保正面对观众呈现完美清晰图案
+    if ((pattern === 'snowflake' || pattern === 'heart') && camera) {
+      camera.updateMatrixWorld();
+      this._axisA.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+      this._axisB.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+      this._tiltNormal.crossVectors(this._axisA, this._axisB).normalize();
     } else {
-      this._axisA.set(0, 0, 1).cross(this._tiltNormal).normalize();
+      this._tiltNormal.set(
+        (Math.random() - 0.5) * 1.2,
+        1.0,
+        (Math.random() - 0.5) * 1.2
+      ).normalize();
+      if (Math.abs(this._tiltNormal.x) < 0.8) {
+        this._axisA.set(1, 0, 0).cross(this._tiltNormal).normalize();
+      } else {
+        this._axisA.set(0, 0, 1).cross(this._tiltNormal).normalize();
+      }
+      this._axisB.crossVectors(this._tiltNormal, this._axisA).normalize();
     }
-    this._axisB.crossVectors(this._tiltNormal, this._axisA).normalize();
 
     const basePaletteOffset = Math.floor(Math.random() * 4);
+    const heartRoseColor = new THREE.Color('#ff4d7d').lerp(new THREE.Color('#c084fc'), this.themeMix);
+    const heartGoldColor = new THREE.Color('#ffd980').lerp(new THREE.Color('#7ceeff'), this.themeMix);
     let maxLife = 0;
 
     for (let j = 0; j < PARTICLES_PER_FIREWORK; j++) {
@@ -268,7 +280,53 @@ export class ChristmasFireworkSystem {
       let drag;
       let gravity;
 
-      if (j < sphereCount) {
+      if (pattern === 'heart' && j < sphereCount) {
+        // 浪漫 3D 爱心烟花：双层心形轮廓（外环饱满红金心 + 内环星尘微心）
+        const t = (j / sphereCount) * Math.PI * 2;
+        const hx = 16 * Math.pow(Math.sin(t), 3);
+        const hy = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+        const ringMul = j % 3 === 0 ? 0.62 : 1.0;
+        const sp = (0.195 + Math.random() * 0.028) * ringMul * intensity;
+        const depthJitter = (Math.random() - 0.5) * 0.45;
+        vx = (this._axisA.x * hx + this._axisB.x * hy) * sp + this._tiltNormal.x * depthJitter;
+        vy = (this._axisA.y * hx + this._axisB.y * hy) * sp + this._tiltNormal.y * depthJitter + 0.36 * intensity;
+        vz = (this._axisA.z * hx + this._axisB.z * hy) * sp + this._tiltNormal.z * depthJitter;
+
+        life = 1.45 + Math.random() * 0.55;
+        size = (13.0 + Math.random() * 11.0) * (0.88 + 0.22 * intensity);
+        drag = 1.75 + Math.random() * 0.32;
+        gravity = 0.72 + Math.random() * 0.20;
+      } else if (pattern === 'snowflake' && j < sphereCount) {
+        // 六角冰晶雪花烟花：6 条主晶干 + 对称 60° 晶枝
+        const armIdx = j % 6;
+        const armAngle = (armIdx * Math.PI) / 3 + Math.PI / 6;
+        const localPos = Math.floor(j / 6) / Math.max(Math.floor(sphereCount / 6), 1);
+        let px;
+        let py;
+        if (localPos < 0.56) {
+          const dist = (0.28 + (localPos / 0.56) * 1.0) * 3.35;
+          px = Math.cos(armAngle) * dist;
+          py = Math.sin(armAngle) * dist;
+        } else {
+          const branchSide = j % 2 === 0 ? 1 : -1;
+          const bU = (localPos - 0.56) / 0.44;
+          const baseDist = (bU < 0.5 ? 1.55 : 2.35);
+          const subLen = ((bU % 0.5) * 2.0) * 1.15;
+          const bAngle = armAngle + branchSide * (Math.PI / 3);
+          px = Math.cos(armAngle) * baseDist + Math.cos(bAngle) * subLen;
+          py = Math.sin(armAngle) * baseDist + Math.sin(bAngle) * subLen;
+        }
+        const sp = (0.94 + Math.random() * 0.12) * intensity;
+        const depthJitter = (Math.random() - 0.5) * 0.35;
+        vx = (this._axisA.x * px + this._axisB.x * py) * sp + this._tiltNormal.x * depthJitter;
+        vy = (this._axisA.y * px + this._axisB.y * py) * sp + this._tiltNormal.y * depthJitter + 0.32 * intensity;
+        vz = (this._axisA.z * px + this._axisB.z * py) * sp + this._tiltNormal.z * depthJitter;
+
+        life = 1.48 + Math.random() * 0.58;
+        size = (12.5 + Math.random() * 11.5) * (0.88 + 0.22 * intensity);
+        drag = 1.78 + Math.random() * 0.30;
+        gravity = 0.68 + Math.random() * 0.18;
+      } else if (j < sphereCount) {
         // 球形双壳层菊花绽放
         const u = Math.random();
         const v = Math.random();
@@ -287,11 +345,11 @@ export class ChristmasFireworkSystem {
         drag = 1.65 + Math.random() * 0.55;
         gravity = 1.38 + Math.random() * 0.35;
       } else {
-        // 内外旋转螺旋星环（带一丝螺旋升腾）
+        // 伴生星尘外环（烘托爱心/雪花/球形核心）
         const k = (j - sphereCount) / Math.max(spiralCount, 1);
-        const angle = k * Math.PI * 2 * 2.0; // 两圈螺旋
-        const ringSpeed = (1.55 + 1.45 * Math.sin(k * Math.PI) + Math.random() * 0.4) * intensity;
-        const lift = (Math.cos(k * Math.PI * 4) * 0.35 + 0.35) * intensity;
+        const angle = k * Math.PI * 2 * 2.0;
+        const ringSpeed = (pattern === 'sphere' ? (1.55 + 1.45 * Math.sin(k * Math.PI)) : (0.95 + Math.random() * 1.45)) * intensity;
+        const lift = (Math.cos(k * Math.PI * 4) * 0.30 + 0.32) * intensity;
 
         const ca = Math.cos(angle);
         const sa = Math.sin(angle);
@@ -299,19 +357,22 @@ export class ChristmasFireworkSystem {
         vy = (this._axisA.y * ca + this._axisB.y * sa) * ringSpeed + this._tiltNormal.y * lift;
         vz = (this._axisA.z * ca + this._axisB.z * sa) * ringSpeed + this._tiltNormal.z * lift;
 
-        life = 1.4 + Math.random() * 0.65;
-        size = (13.0 + Math.random() * 12.0) * (0.9 + 0.2 * intensity);
-        drag = 1.45 + Math.random() * 0.4;
-        gravity = 0.95 + Math.random() * 0.28;
+        life = 1.35 + Math.random() * 0.65;
+        size = (12.0 + Math.random() * 11.0) * (0.9 + 0.2 * intensity);
+        drag = 1.50 + Math.random() * 0.4;
+        gravity = 0.90 + Math.random() * 0.25;
       }
 
       this.velocities[i3] = vx;
       this.velocities[i3 + 1] = vy;
       this.velocities[i3 + 2] = vz;
 
-      const colorSlot = j < sphereCount ? basePaletteOffset + (j % 4) : basePaletteOffset;
-      this._pickThemeColor(colorSlot, this._tmpColor);
-      // 微弱随机明暗层次
+      if (pattern === 'heart' && j < sphereCount) {
+        this._tmpColor.copy(j % 3 === 0 ? heartGoldColor : heartRoseColor);
+      } else {
+        const colorSlot = j < sphereCount ? basePaletteOffset + (j % 4) : basePaletteOffset;
+        this._pickThemeColor(colorSlot, this._tmpColor);
+      }
       const bright = 0.88 + Math.random() * 0.42;
       this.colors[i3] = this._tmpColor.r * bright;
       this.colors[i3 + 1] = this._tmpColor.g * bright;
@@ -327,7 +388,6 @@ export class ChristmasFireworkSystem {
 
       if (life > maxLife) maxLife = life;
     }
-
     this.slotActive[slot] = true;
     this.slotElapsed[slot] = 0;
     this.slotMaxLife[slot] = maxLife;
@@ -479,9 +539,13 @@ export class MagicWandSystem {
     this._planeAnchor = new THREE.Vector3();
     this._hitPoint = new THREE.Vector3();
     this._tmpColor = new THREE.Color();
+    this._ribbonTan = new THREE.Vector3();
+    this._ribbonSide = new THREE.Vector3();
+    this._ribbonToCam = new THREE.Vector3();
 
     this._buildCursor();
     this._buildTrail();
+    this._buildRibbonTrail();
   }
 
   _buildCursor() {
@@ -627,7 +691,7 @@ export class MagicWandSystem {
 
           float shrink = 1.0 - 0.62 * smoothstep(0.25, 1.0, aLifeRatio);
           float depth = max(-mvPosition.z, 1.0);
-          gl_PointSize = clamp((aSize * shrink * uPixelRatio) * (5.4 / depth), 2.0, 44.0);
+          gl_PointSize = clamp((aSize * shrink * uPixelRatio) * (7.2 / depth), 2.5, 52.0);
         }
       `,
       fragmentShader: /* glsl */ `
@@ -661,6 +725,162 @@ export class MagicWandSystem {
     this.group.add(this.trailPoints);
   }
 
+  _buildRibbonTrail() {
+    this.ribbonMaxNodes = 44;
+    this.ribbonNodes = []; // [{ pos: Vector3, age: number }]
+    this.ribbonMaxAge = 1.45;
+    this.ribbonSampleAccum = 0;
+
+    const vertCount = this.ribbonMaxNodes * 2;
+    this.ribbonPositions = new Float32Array(vertCount * 3);
+    this.ribbonUvs = new Float32Array(vertCount * 2);
+    this.ribbonAlphas = new Float32Array(vertCount);
+    const indices = [];
+    for (let i = 0; i < this.ribbonMaxNodes - 1; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, b, c, b, d, c);
+    }
+
+    this.ribbonGeom = new THREE.BufferGeometry();
+    this.ribbonPosAttr = new THREE.BufferAttribute(this.ribbonPositions, 3);
+    this.ribbonPosAttr.setUsage(THREE.DynamicDrawUsage);
+    this.ribbonUvAttr = new THREE.BufferAttribute(this.ribbonUvs, 2);
+    this.ribbonUvAttr.setUsage(THREE.DynamicDrawUsage);
+    this.ribbonAlphaAttr = new THREE.BufferAttribute(this.ribbonAlphas, 1);
+    this.ribbonAlphaAttr.setUsage(THREE.DynamicDrawUsage);
+
+    this.ribbonGeom.setAttribute('position', this.ribbonPosAttr);
+    this.ribbonGeom.setAttribute('uv', this.ribbonUvAttr);
+    this.ribbonGeom.setAttribute('aAlpha', this.ribbonAlphaAttr);
+    this.ribbonGeom.setIndex(indices);
+    this.ribbonGeom.setDrawRange(0, 0);
+
+    this.ribbonUniforms = {
+      uColorHead: { value: new THREE.Color('#fff5cf') },
+      uColorTail: { value: new THREE.Color('#f7b952') },
+    };
+
+    const ribbonMat = new THREE.ShaderMaterial({
+      uniforms: this.ribbonUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      vertexShader: /* glsl */ `
+        attribute float aAlpha;
+        varying vec2 vUv;
+        varying float vAlpha;
+        void main() {
+          vUv = uv;
+          vAlpha = aAlpha;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColorHead;
+        uniform vec3 uColorTail;
+        varying vec2 vUv;
+        varying float vAlpha;
+        void main() {
+          if (vAlpha <= 0.004) discard;
+          // 中心璀璨亮芯 + 两侧柔和羽化光晕，像真实迪士尼魔法棒光轨
+          float across = abs(vUv.y - 0.5) * 2.0;
+          float core = exp(-across * across * 9.5);
+          float glow = (1.0 - smoothstep(0.0, 1.0, across)) * 0.55;
+          vec3 col = mix(uColorTail, uColorHead, clamp(vUv.x * 0.75 + core * 0.45, 0.0, 1.0));
+          float alpha = clamp((core * 0.92 + glow) * vAlpha, 0.0, 0.95);
+          gl_FragColor = vec4(col * (1.0 + core * 0.45), alpha);
+        }
+      `,
+    });
+
+    this.ribbonMesh = new THREE.Mesh(this.ribbonGeom, ribbonMat);
+    this.ribbonMesh.frustumCulled = false;
+    this.group.add(this.ribbonMesh);
+  }
+
+  _updateRibbonTrail(dt, camera) {
+    // 推进所有已有丝带节点的年龄并剔除过期尾部
+    for (let i = this.ribbonNodes.length - 1; i >= 0; i--) {
+      this.ribbonNodes[i].age += dt;
+      if (this.ribbonNodes[i].age >= this.ribbonMaxAge) {
+        this.ribbonNodes.splice(i, 1);
+      }
+    }
+
+    if (this.active && this.strength > 0.08) {
+      const last = this.ribbonNodes.length > 0 ? this.ribbonNodes[this.ribbonNodes.length - 1] : null;
+      const dist = last ? last.pos.distanceTo(this.currentPos) : 999;
+      if (!last || dist > 0.055) {
+        this.ribbonNodes.push({ pos: this.currentPos.clone(), age: 0 });
+        if (this.ribbonNodes.length > this.ribbonMaxNodes) {
+          this.ribbonNodes.shift();
+        }
+      } else {
+        last.pos.copy(this.currentPos);
+        last.age = 0;
+      }
+    }
+
+    const n = this.ribbonNodes.length;
+    if (n < 2) {
+      this.ribbonGeom.setDrawRange(0, 0);
+      return;
+    }
+
+    const camPos = camera ? camera.position : new THREE.Vector3(0, 0, 8);
+    for (let i = 0; i < n; i++) {
+      const node = this.ribbonNodes[i];
+      const prev = this.ribbonNodes[Math.max(0, i - 1)].pos;
+      const next = this.ribbonNodes[Math.min(n - 1, i + 1)].pos;
+      this._ribbonTan.subVectors(next, prev);
+      if (this._ribbonTan.lengthSq() < 1e-6) {
+        this._ribbonTan.set(1, 0, 0);
+      } else {
+        this._ribbonTan.normalize();
+      }
+      this._ribbonToCam.subVectors(camPos, node.pos).normalize();
+      this._ribbonSide.crossVectors(this._ribbonTan, this._ribbonToCam);
+      if (this._ribbonSide.lengthSq() < 1e-5) {
+        this._ribbonSide.set(0, 1, 0);
+      } else {
+        this._ribbonSide.normalize();
+      }
+
+      const u = i / Math.max(n - 1, 1); // 0 尾 -> 1 笔尖
+      const lifeFade = Math.max(0, 1 - node.age / this.ribbonMaxAge);
+      const tipTaper = Math.sin(Math.min(1, u * 1.15) * Math.PI * 0.5);
+      const halfW = 0.072 * tipTaper * (0.25 + 0.75 * lifeFade);
+      const alpha = lifeFade * lifeFade * Math.pow(u, 0.55) * 0.88;
+
+      const v0 = i * 2;
+      const v1 = v0 + 1;
+      const p0 = v0 * 3;
+      const p1 = v1 * 3;
+      this.ribbonPositions[p0] = node.pos.x + this._ribbonSide.x * halfW;
+      this.ribbonPositions[p0 + 1] = node.pos.y + this._ribbonSide.y * halfW;
+      this.ribbonPositions[p0 + 2] = node.pos.z + this._ribbonSide.z * halfW;
+      this.ribbonPositions[p1] = node.pos.x - this._ribbonSide.x * halfW;
+      this.ribbonPositions[p1 + 1] = node.pos.y - this._ribbonSide.y * halfW;
+      this.ribbonPositions[p1 + 2] = node.pos.z - this._ribbonSide.z * halfW;
+
+      this.ribbonUvs[v0 * 2] = u;
+      this.ribbonUvs[v0 * 2 + 1] = 0;
+      this.ribbonUvs[v1 * 2] = u;
+      this.ribbonUvs[v1 * 2 + 1] = 1;
+      this.ribbonAlphas[v0] = alpha;
+      this.ribbonAlphas[v1] = alpha;
+    }
+
+    this.ribbonPosAttr.needsUpdate = true;
+    this.ribbonUvAttr.needsUpdate = true;
+    this.ribbonAlphaAttr.needsUpdate = true;
+    this.ribbonGeom.setDrawRange(0, (n - 1) * 6);
+  }
+
   setPixelRatio(dpr) {
     this.trailUniforms.uPixelRatio.value = dpr;
   }
@@ -677,6 +897,10 @@ export class MagicWandSystem {
     this.starMat.color.copy(warmStar).lerp(iceStar, mix);
     this.glowMat.color.copy(warmCore).lerp(iceCore, mix);
     this.wandLight.color.copy(warmCore).lerp(iceCore, mix);
+    if (this.ribbonUniforms) {
+      this.ribbonUniforms.uColorHead.value.set('#fff5cf').lerp(new THREE.Color('#ecfbff'), mix);
+      this.ribbonUniforms.uColorTail.value.set('#f7b952').lerp(new THREE.Color('#66e8ff'), mix);
+    }
   }
 
   /**
@@ -691,16 +915,18 @@ export class MagicWandSystem {
     this._ndc.set(normPos.x * 2 - 1, -(normPos.y * 2 - 1));
     this._raycaster.setFromCamera(this._ndc, camera);
 
-    // 互动平面位于礼盒前方 1.38 单位、面向相机，确保星芒光标永不穿模进入礼盒中心
+    // 互动平面动态置于礼盒/巨型圣诞树与前景悬浮照片前方，确保绘画光标与星尘尾迹始终清晰可见不被遮挡
     camera.getWorldDirection(this._camDir);
-    this._planeAnchor.copy(this._camDir).multiplyScalar(-1.38);
+    const camDist = camera.position.length();
+    const planeForward = THREE.MathUtils.clamp(camDist * 0.36, 1.85, 3.05);
+    this._planeAnchor.copy(this._camDir).multiplyScalar(-planeForward);
     this._plane.setFromNormalAndCoplanarPoint(this._camDir, this._planeAnchor);
 
     if (this._raycaster.ray.intersectPlane(this._plane, this._hitPoint)) {
       // 安全边界限制，避免极端角落飞出视野过远
       const len = this._hitPoint.length();
-      if (len > 4.2) {
-        this._hitPoint.multiplyScalar(4.2 / len);
+      if (len > 5.4) {
+        this._hitPoint.multiplyScalar(5.4 / len);
       }
       this.targetPos.copy(this._hitPoint);
       if (!this.hasPrevPos) {
@@ -734,15 +960,14 @@ export class MagicWandSystem {
     this.trailColors[i3 + 2] = this._tmpColor.b * bright;
 
     this.trailAges[idx] = 0;
-    this.trailLifetimes[idx] = 0.85 + Math.random() * 0.65;
-    this.trailSizes[idx] = 7.5 + Math.random() * 11.5;
+    this.trailLifetimes[idx] = 1.45 + Math.random() * 0.90;
+    this.trailSizes[idx] = 10.5 + Math.random() * 11.5;
     this.trailSeeds[idx] = Math.random();
     this.trailLifeAttr.array[idx] = 0.001;
   }
 
-  update(elapsed, dt) {
+  update(elapsed, dt, camera = null) {
     this.trailUniforms.uTime.value = elapsed;
-
     // 强度平滑淡入淡出
     const targetStrength = this.active ? 1 : 0;
     const k = 1 - Math.exp(-11.0 * dt);
@@ -781,8 +1006,7 @@ export class MagicWandSystem {
       this.starMat.opacity = 0.92 * this.strength;
       this.glowMat.opacity = 0.48 * this.strength;
       this.ringMat.opacity = 0.85 * this.strength;
-      this.wandLight.intensity = 3.2 * this.strength * pulse;
-
+      this.wandLight.intensity = 1.35 * this.strength * pulse;
       // 沿上一帧到当前帧的路径插值发射连续星尘粒子（挥动越快发射越丰盈）
       const movedDist = this.currentPos.distanceTo(this.prevPos);
       const emitCount = Math.min(10, Math.max(2, Math.floor(2 + movedDist * 26)));
@@ -842,6 +1066,8 @@ export class MagicWandSystem {
       this.trailPosAttr.needsUpdate = true;
       this.trailLifeAttr.needsUpdate = true;
     }
+
+    this._updateRibbonTrail(dt, camera);
   }
 
   getWorldPosition() {
@@ -864,5 +1090,7 @@ export class MagicWandSystem {
     this.glowMat.dispose();
     this.trailGeom.dispose();
     this.trailPoints.material.dispose();
+    this.ribbonGeom?.dispose();
+    this.ribbonMesh?.material?.dispose();
   }
 }

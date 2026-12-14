@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createFrostHaloTexture } from './christmas-textures.js?v=20261214-3';
+import { createFrostHaloTexture } from './christmas-textures.js?v=20261214-4';
 
 /**
  * 使用 PMREMGenerator 构建定制圣诞影棚 PBR 环境反射贴图：
@@ -104,6 +104,7 @@ export class ChristmasAtmosphere {
     this.wandStrength = 0;
 
     this._buildSkyDome();
+    this._buildShootingStars();
     this._buildSnowfall();
     this._buildFrostFloorHalo();
     this._buildHolidayBokeh();
@@ -240,6 +241,43 @@ export class ChristmasAtmosphere {
               sky += starTint * star * twinkle * smoothstep(0.04, 0.26, elev) * (0.72 + uAuroraSurge * 0.35);
             }
           }
+          // 北欧冬夜远山雪林剪影与微弱暖色小镇灯火（位于地平线，营造深邃山谷空间感且不抢主体）
+          if (elev < 0.15 && elev > -0.22) {
+            float az = atan(dir.z, dir.x);
+            float farRidge = 0.018 + 0.055 * fbm(vec2(az * 2.6 + 1.4, 1.2)) + 0.022 * sin(az * 4.0);
+            float nearRidge = -0.024 + 0.044 * fbm(vec2(az * 4.2 + 5.7, 3.1));
+            float pineTeeth = (sin(az * 135.0) * 0.5 + 0.5) * (0.45 + 0.55 * hash21(vec2(floor(az * 22.0), 4.0))) * 0.016;
+            float treeLine = nearRidge + pineTeeth;
+
+            float farMask = 1.0 - smoothstep(farRidge - 0.008, farRidge + 0.008, elev);
+            float nearMask = 1.0 - smoothstep(treeLine - 0.005, treeLine + 0.005, elev);
+
+            vec3 farMtnCol = mix(vec3(0.032, 0.024, 0.054), vec3(0.020, 0.052, 0.095), uThemeMix);
+            vec3 nearMtnCol = mix(vec3(0.014, 0.012, 0.026), vec3(0.010, 0.026, 0.052), uThemeMix);
+            // 远山雪脊微弱月光银边
+            float ridgeRim = smoothstep(farRidge - 0.012, farRidge, elev) * (1.0 - smoothstep(farRidge, farRidge + 0.007, elev));
+            vec3 rimCol = mix(vec3(0.20, 0.16, 0.15), vec3(0.14, 0.28, 0.36), uThemeMix);
+
+            sky = mix(sky, farMtnCol, farMask * 0.72);
+            sky += rimCol * ridgeRim * 0.28;
+            sky = mix(sky, nearMtnCol, nearMask * 0.88);
+
+            // 山谷远方极细腻的圣诞小镇暖光微点
+            float townBand = smoothstep(-0.075, -0.045, elev) * (1.0 - smoothstep(-0.028, -0.005, elev));
+            if (townBand > 0.01) {
+              vec2 townUV = vec2(az * 42.0, elev * 95.0);
+              vec2 tCell = floor(townUV);
+              vec2 tLoc = fract(townUV) - 0.5;
+              float trnd = hash21(tCell + 19.3);
+              if (trnd > 0.86) {
+                float td = length(tLoc);
+                float lamp = 1.0 - smoothstep(0.04, 0.24, td);
+                float flick = 0.72 + 0.28 * sin(uTime * (2.2 + trnd * 3.0) + trnd * 30.0);
+                vec3 lampCol = mix(vec3(0.95, 0.68, 0.30), vec3(0.75, 0.88, 1.0), uThemeMix * 0.45);
+                sky += lampCol * lamp * flick * townBand * nearMask * 0.55;
+              }
+            }
+          }
 
           gl_FragColor = vec4(sky, 1.0);
         }
@@ -248,6 +286,136 @@ export class ChristmasAtmosphere {
 
     this.skyDome = new THREE.Mesh(skyGeom, skyMat);
     this.group.add(this.skyDome);
+  }
+
+  /**
+   * 周期性划过圣诞夜空的浪漫银金色流星（2 颗轻量化复用池，每 5.5~9.5 秒自然划落）
+   */
+  _buildShootingStars() {
+    this.shootingStars = [];
+    const meteorGeom = new THREE.PlaneGeometry(1.0, 0.11);
+
+    for (let i = 0; i < 2; i++) {
+      const uniforms = {
+        uOpacity: { value: 0 },
+        uColorHead: { value: new THREE.Color('#fff7de') },
+        uColorTail: { value: new THREE.Color('#f7c66a') },
+      };
+      const mat = new THREE.ShaderMaterial({
+        uniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uOpacity;
+          uniform vec3 uColorHead;
+          uniform vec3 uColorTail;
+          varying vec2 vUv;
+
+          void main() {
+            if (uOpacity <= 0.003) discard;
+            // vUv.x = 1.0 为流星亮头，0.0 为渐隐长尾
+            float tail = pow(clamp(vUv.x, 0.0, 1.0), 2.4);
+            float halfW = mix(0.06, 0.48, pow(vUv.x, 1.4));
+            float coreY = 1.0 - smoothstep(0.0, halfW, abs(vUv.y - 0.5));
+            float headGlow = exp(-((vUv.x - 0.94) * (vUv.x - 0.94) * 95.0 + (vUv.y - 0.5) * (vUv.y - 0.5) * 18.0));
+            vec3 col = mix(uColorTail, uColorHead, smoothstep(0.55, 0.98, vUv.x));
+            float alpha = clamp((tail * coreY * 0.85 + headGlow * 1.1) * uOpacity, 0.0, 1.0);
+            if (alpha <= 0.004) discard;
+            gl_FragColor = vec4(col * (1.0 + headGlow * 0.6), alpha);
+          }
+        `,
+      });
+      const mesh = new THREE.Mesh(meteorGeom, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+
+      this.shootingStars.push({
+        mesh,
+        uniforms,
+        active: false,
+        age: 0,
+        duration: 1.1,
+        cooldown: i === 0 ? 2.8 + Math.random() * 2.2 : 7.5 + Math.random() * 4.0,
+        startPos: new THREE.Vector3(),
+        endPos: new THREE.Vector3(),
+        curPos: new THREE.Vector3(),
+        dir: new THREE.Vector3(),
+        tangent: new THREE.Vector3(),
+        up: new THREE.Vector3(),
+        basis: new THREE.Matrix4(),
+        length: 5.5,
+      });
+    }
+  }
+
+  _spawnShootingStar(m) {
+    const az = Math.random() * Math.PI * 2;
+    const radius = 34 + Math.random() * 6;
+    const startY = 10.5 + Math.random() * 12.5;
+    m.startPos.set(Math.cos(az) * radius, startY, Math.sin(az) * radius);
+
+    // 沿穹顶切线斜向下划过
+    const sweepSign = Math.random() > 0.5 ? 1 : -1;
+    const endAz = az + sweepSign * (0.42 + Math.random() * 0.34);
+    const endY = startY - (5.5 + Math.random() * 5.0);
+    m.endPos.set(Math.cos(endAz) * radius, endY, Math.sin(endAz) * radius);
+
+    m.dir.subVectors(m.endPos, m.startPos).normalize();
+    m.length = 4.6 + Math.random() * 3.4;
+    m.duration = 0.88 + Math.random() * 0.48;
+    m.age = 0;
+    m.active = true;
+    m.mesh.visible = true;
+  }
+
+  _updateShootingStars(dt) {
+    if (!this.shootingStars) return;
+    for (const m of this.shootingStars) {
+      if (!m.active) {
+        m.cooldown -= dt;
+        if (m.cooldown <= 0) {
+          this._spawnShootingStar(m);
+        }
+        continue;
+      }
+
+      m.age += dt;
+      const t = m.age / m.duration;
+      if (t >= 1) {
+        m.active = false;
+        m.mesh.visible = false;
+        m.uniforms.uOpacity.value = 0;
+        m.cooldown = 5.5 + Math.random() * 5.0;
+        continue;
+      }
+
+      const easeT = t * (2 - t * 0.65) / 1.35;
+      m.curPos.copy(m.startPos).lerp(m.endPos, Math.min(1, easeT));
+      m.mesh.position.copy(m.curPos);
+
+      // 让流星片面永远正面朝向原点舞台，X 轴严格沿飞行方向
+      m.up.copy(m.curPos).negate().normalize();
+      m.tangent.crossVectors(m.up, m.dir).normalize();
+      if (m.tangent.lengthSq() < 1e-4) m.tangent.set(0, 1, 0);
+      m.up.crossVectors(m.dir, m.tangent).normalize();
+      m.basis.makeBasis(m.dir, m.tangent, m.up);
+      m.mesh.quaternion.setFromRotationMatrix(m.basis);
+
+      const fade = Math.sin(t * Math.PI);
+      const streakScale = m.length * (0.45 + 0.72 * fade);
+      m.mesh.scale.set(streakScale, 1.0, 1.0);
+      m.uniforms.uOpacity.value = fade * 0.88;
+    }
   }
 
   _buildSnowfall() {
@@ -659,6 +827,12 @@ export class ChristmasAtmosphere {
     this.outerFloorRingMat.color.copy(warmFrost).lerp(iceFrost, mix);
     this.innerFloorRingMat.color.set('#fff0cc').lerp(new THREE.Color('#c8f6ff'), mix);
     this.pulseRingMat.color.set('#ffe8a8').lerp(new THREE.Color('#7cf6ff'), mix);
+    if (this.shootingStars) {
+      for (const m of this.shootingStars) {
+        m.uniforms.uColorHead.value.set('#fff7de').lerp(new THREE.Color('#e8faff'), mix);
+        m.uniforms.uColorTail.value.set('#f7c66a').lerp(new THREE.Color('#6eeeff'), mix);
+      }
+    }
   }
 
   /**
@@ -746,5 +920,7 @@ export class ChristmasAtmosphere {
         this.pulseRingMat.opacity = Math.pow(1 - t, 1.65) * 0.9;
       }
     }
+
+    this._updateShootingStars(dt);
   }
 }

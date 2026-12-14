@@ -1,8 +1,8 @@
-import { CubeScene } from './cube-scene.js?v=20261214-3';
-import { HandTracker } from './hand-tracker.js?v=20261214-3';
-import { ChristmasSoundFX } from './sound-fx.js?v=20261214-3';
-import { LocalPhotoStore, MAX_STORED_PHOTOS, loadImageElement } from './photo-store.js?v=20261214-3';
-import { createDefaultCardPreviewUrl } from './christmas-textures.js?v=20261214-3';
+import { CubeScene } from './cube-scene.js?v=20261214-4';
+import { HandTracker } from './hand-tracker.js?v=20261214-4';
+import { ChristmasSoundFX } from './sound-fx.js?v=20261214-4';
+import { LocalPhotoStore, MAX_STORED_PHOTOS, loadImageElement } from './photo-store.js?v=20261214-4';
+import { createDefaultCardPreviewUrl } from './christmas-textures.js?v=20261214-4';
 
 const ORBIT_PRESET_LABELS = [
   '星轨 01 · 主视觉',
@@ -149,6 +149,7 @@ function initApp() {
   const soundFX = new ChristmasSoundFX();
 
   cubeScene.onPhotoFocusChange = (_cardIndex, isFocused) => {
+    document.body.classList.toggle('photo-focused', Boolean(isFocused));
     ensureAudioUnlocked();
     soundFX.playPhotoFocus(isFocused);
   };
@@ -252,6 +253,7 @@ function initApp() {
   }
 
   function updateCameraButton() {
+    document.body.classList.toggle('camera-active', state.cameraRunning);
     if (state.cameraBusy) {
       els.btnCamera.disabled = true;
       els.btnCamera.classList.remove('active');

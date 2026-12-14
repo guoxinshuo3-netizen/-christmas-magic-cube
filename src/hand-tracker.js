@@ -23,16 +23,20 @@ const FOUR_FINGERS = [
 
 // 状态机防抖与冷却参数（毫秒）
 const LOSS_DEBOUNCE_MS = 500;
-const WAND_CONFIRM_MS = 120;
-const WAND_RELEASE_MS = 140;
+const WAND_CONFIRM_MS = 90;
+const WAND_RELEASE_MS = 200;
 const TWO_FINGER_CONFIRM_MS = 100;
 const TWO_FINGER_RELEASE_MS = 140;
 const PINCH_HOLD_MS = 220;
 const PINCH_COOLDOWN_MS = 1100;
 const THUMBS_UP_HOLD_MS = 380;
 const THUMBS_UP_COOLDOWN_MS = 1800;
-const SWIPE_WINDOW_MS = 195;
-const SWIPE_COOLDOWN_MS = 900;
+const SWIPE_WINDOW_MS = 280;
+const SWIPE_MIN_DT_MS = 55;
+const SWIPE_COOLDOWN_MS = 780;
+const SWIPE_REBOUND_COOLDOWN_MS = 1100;
+const SWIPE_ENTRY_GRACE_MS = 240;
+const SWIPE_TELEPORT_DX = 0.28;
 const GRAND_BURST_HOLD_MS = 380;
 const GRAND_BURST_COOLDOWN_MS = 2200;
 
@@ -243,13 +247,23 @@ export function analyzeHand(landmarks2D, worldLandmarks, aspect) {
     fingers.pinky < 0.40 &&
     pinchDist > 0.38;
 
+  // ☝️ 食指魔法棒：仅食指自然伸直，中/无名/小指自然收拢（不必死捏成拳），与双指/OK/竖拇指严格互斥
   const isWandPose =
-    fingers.index > 0.70 &&
-    fingers.middle < 0.38 &&
-    fingers.ring < 0.36 &&
-    fingers.pinky < 0.36 &&
-    pinchDist > 0.40;
+    fingers.index > 0.58 &&
+    fingers.middle < 0.48 &&
+    fingers.ring < 0.48 &&
+    fingers.pinky < 0.48 &&
+    fingers.index - fingers.middle > 0.20 &&
+    pinchDist > 0.34;
 
+  // 已进入魔法棒绘画态后的宽容滞回保持（画大圆/斜指时不断笔）
+  const isWandHoldPose =
+    fingers.index > 0.48 &&
+    fingers.middle < 0.56 &&
+    fingers.ring < 0.54 &&
+    fingers.pinky < 0.54 &&
+    fingers.index - fingers.middle > 0.14 &&
+    pinchDist > 0.30;
   const isThumbsUpPose =
     fingers.thumb > 0.54 &&
     fingers.index < 0.40 &&
@@ -260,20 +274,109 @@ export function analyzeHand(landmarks2D, worldLandmarks, aspect) {
     thumbUpOverIndex > 0.20 &&
     thumbHoriz < thumbUpOverMcp * 1.25;
 
+  // 👋 自然挥手姿态：手掌自然舒展且至少 3 根主手指张开（排除握拳抖动与单指/双指切换残留）
+  let extendedMainFingers = 0;
+  if (fingers.index > 0.42) extendedMainFingers += 1;
+  if (fingers.middle > 0.42) extendedMainFingers += 1;
+  if (fingers.ring > 0.42) extendedMainFingers += 1;
+  if (fingers.pinky > 0.42) extendedMainFingers += 1;
+  const isWaveHandPose = openness > 0.34 && extendedMainFingers >= 3;
+
   return {
     landmarks2D,
     openness,
     fingers,
     pinchDist,
     palm,
+    palmScale2D,
     indexTip,
     middleTip,
     twoFingerMid,
     isOkPinchPose,
     isTwoFingerPose,
     isWandPose,
+    isWandHoldPose,
     isThumbsUpPose,
+    isWaveHandPose,
   };
+}
+
+/**
+ * 精准横向挥手轨迹判定（子窗口扫描 + 掌幅距离自适应 + 单向单调性 + 峰值速度 + 水平主轴过滤）
+ * - 支持停顿后突挥、手机低帧率（15~24 FPS）与远近不同距离
+ * - 严格过滤斜向抬手、来回抖动、缓慢掌心跟随与单帧跳变
+ */
+export function evaluateSwipeTrajectory(history) {
+  if (!Array.isArray(history) || history.length < 3) return null;
+  const endIdx = history.length - 1;
+  const newest = history[endIdx];
+
+  for (let i = endIdx - 2; i >= 0; i--) {
+    const start = history[i];
+    const dtMs = newest.t - start.t;
+    if (dtMs < SWIPE_MIN_DT_MS) continue;
+    if (dtMs > SWIPE_WINDOW_MS) break;
+
+    const dx = newest.x - start.x;
+    const dy = newest.y - start.y;
+    const absDx = Math.abs(dx);
+    const absDy = Math.abs(dy);
+    if (absDx < 0.14 || absDx < absDy * 1.95) continue;
+
+    const dir = dx > 0 ? 1 : -1;
+    let scaleSum = 0;
+    let pathX = 0;
+    let pathY = 0;
+    let alignedX = 0;
+    let peakSpeedX = 0;
+    let maxReverseStep = 0;
+
+    for (let k = i; k <= endIdx; k++) {
+      scaleSum += history[k].palmScale2D || 0.18;
+      if (k > i) {
+        const stepDx = history[k].x - history[k - 1].x;
+        const stepDy = history[k].y - history[k - 1].y;
+        const stepDt = Math.max((history[k].t - history[k - 1].t) / 1000, 0.008);
+        pathX += Math.abs(stepDx);
+        pathY += Math.abs(stepDy);
+        const forward = stepDx * dir;
+        if (forward > 0) {
+          alignedX += forward;
+          const stepSpeed = forward / stepDt;
+          if (stepSpeed > peakSpeedX) peakSpeedX = stepSpeed;
+        } else {
+          const rev = -forward;
+          if (rev > maxReverseStep) maxReverseStep = rev;
+        }
+      }
+    }
+
+    const sampleCount = endIdx - i + 1;
+    const avgScale = scaleSum / sampleCount;
+    const minDx = clamp(avgScale * 1.12, 0.145, 0.25);
+    const minSpeedX = clamp(avgScale * 6.0, 0.92, 1.48);
+    const speedX = absDx / (dtMs / 1000);
+
+    if (absDx < minDx || speedX < minSpeedX) continue;
+    if (peakSpeedX < minSpeedX * 1.15) continue;
+    if (pathX < 1e-4) continue;
+
+    const straightness = absDx / pathX;
+    const directionalPurity = alignedX / pathX;
+    if (straightness < 0.82 || directionalPurity < 0.86) continue;
+    if (maxReverseStep > absDx * 0.14) continue;
+    if (pathX < pathY * 1.65) continue;
+
+    return {
+      direction: dir,
+      speed: clamp(speedX / 1.45, 0.85, 1.85),
+      dx,
+      speedX,
+      peakSpeedX,
+    };
+  }
+
+  return null;
 }
 
 export class HandTracker {
@@ -325,10 +428,11 @@ export class HandTracker {
     this.thumbsUpTriggeredThisHold = false;
     this.lastThemeToggleAt = 0;
 
-    // 👋 快速横向挥手追踪队列
+    // 👋 快速横向挥手追踪队列（含防回弹与进出画面宽限期）
     this.palmHistory = [];
     this.lastSwipeAt = 0;
-
+    this.lastSwipeDir = 0;
+    this.swipeBlockUntil = 0;
     // 🙌 双手全息缩放与双掌盛典爆发
     this.twoHandActive = false;
     this.smoothedTwoHandZoom = 1.0;
@@ -862,9 +966,9 @@ export class HandTracker {
     if (hands.length >= 2) {
       // ================== 🙌 双手魔法模式 ==================
       this._resetSingleHandStates();
+      this.swipeBlockUntil = Math.max(this.swipeBlockUntil, now + SWIPE_ENTRY_GRACE_MS);
       gesture = 'two_hand';
       this.twoHandActive = true;
-
       const h1 = hands[0];
       const h2 = hands[1];
 
@@ -1021,9 +1125,10 @@ export class HandTracker {
         }
       }
 
-      // 4) ☝️ 食指魔法棒（仅食指伸直，中/无名/小指弯曲且未捏合）
+      // 4) ☝️ 食指魔法棒（仅食指自然伸直，中/无名/小指自然弯曲且未捏合；绘画中支持防断笔滞回）
       const wandBlocked = twoFingerBlocked || hand.isTwoFingerPose || this.twoFingerActive;
-      if (!wandBlocked && hand.isWandPose) {
+      const wandMatched = this.wandActive ? (hand.isWandPose || hand.isWandHoldPose) : hand.isWandPose;
+      if (!wandBlocked && wandMatched) {
         lockOpenness = true;
         this.wandLostSince = 0;
         if (!this.wandCandidateSince) {
@@ -1059,38 +1164,56 @@ export class HandTracker {
         }
       }
 
-      // 5) 👋 左右快速挥手（仅在非魔法棒/双指控转/OK/竖大拇指时判定，避免手势冲突）
-      if (!lockOpenness && hand.openness > 0.25) {
-        this.palmHistory.push({ t: now, x: hand.palm.x, y: hand.palm.y });
+      // 5) 👋 左右快速挥手（子窗口精准轨迹 + 掌幅自适应 + 单向单调性 + 防回弹与手势切换宽限）
+      if (wasLostLong) {
+        this.swipeBlockUntil = Math.max(this.swipeBlockUntil, now + SWIPE_ENTRY_GRACE_MS);
+        this.palmHistory = [];
+      }
+
+      if (lockOpenness) {
+        this.swipeBlockUntil = Math.max(this.swipeBlockUntil, now + SWIPE_ENTRY_GRACE_MS);
+        this.palmHistory = [];
+      } else if (hand.isWaveHandPose && now >= this.swipeBlockUntil) {
+        const prevSample = this.palmHistory.length > 0
+          ? this.palmHistory[this.palmHistory.length - 1]
+          : null;
+        // 过滤单帧追踪跳变/换手瞬移（<60ms 内水平跳变 > 28% 屏宽直接重置轨迹）
+        if (
+          prevSample &&
+          now - prevSample.t < 60 &&
+          Math.abs(hand.palm.x - prevSample.x) > SWIPE_TELEPORT_DX
+        ) {
+          this.palmHistory = [];
+        }
+
+        this.palmHistory.push({
+          t: now,
+          x: hand.palm.x,
+          y: hand.palm.y,
+          palmScale2D: hand.palmScale2D,
+        });
         while (this.palmHistory.length > 0 && now - this.palmHistory[0].t > SWIPE_WINDOW_MS) {
           this.palmHistory.shift();
         }
-        if (
-          this.palmHistory.length >= 3 &&
-          now - this.lastSwipeAt >= SWIPE_COOLDOWN_MS
-        ) {
-          const oldest = this.palmHistory[0];
-          const newest = this.palmHistory[this.palmHistory.length - 1];
-          const dtSec = (newest.t - oldest.t) / 1000;
-          if (dtSec >= 0.045) {
-            const dx = newest.x - oldest.x;
-            const dy = newest.y - oldest.y;
-            const speedX = Math.abs(dx) / dtSec;
-            if (Math.abs(dx) > 0.23 && speedX > 1.32 && Math.abs(dx) > Math.abs(dy) * 1.85) {
-              events.push({
-                type: 'swipe',
-                direction: dx > 0 ? 1 : -1,
-                speed: clamp(speedX / 1.5, 0.85, 1.8),
-              });
-              this.lastSwipeAt = now;
-              this.palmHistory = [];
-            }
+
+        const swipeMatch = evaluateSwipeTrajectory(this.palmHistory);
+        if (swipeMatch) {
+          const isReboundDir = this.lastSwipeDir !== 0 && swipeMatch.direction === -this.lastSwipeDir;
+          const requiredCooldown = isReboundDir ? SWIPE_REBOUND_COOLDOWN_MS : SWIPE_COOLDOWN_MS;
+          if (now - this.lastSwipeAt >= requiredCooldown) {
+            events.push({
+              type: 'swipe',
+              direction: swipeMatch.direction,
+              speed: swipeMatch.speed,
+            });
+            this.lastSwipeAt = now;
+            this.lastSwipeDir = swipeMatch.direction;
+            this.palmHistory = [];
           }
         }
       } else {
         this.palmHistory = [];
       }
-
       // 6) ✊ / 🖐️ 默认连续开合（特殊手势期间严格锁定当前开合度，杜绝半开半合抖动）
       if (!lockOpenness) {
         if (wasLostLong) {

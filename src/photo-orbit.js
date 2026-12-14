@@ -3,7 +3,7 @@ import {
   createFramedPhotoTexture,
   createPhotoCardBackFoilTextures,
   createCardHaloTexture,
-} from './christmas-textures.js?v=20261214-3';
+} from './christmas-textures.js?v=20261214-4';
 
 export const MAX_ORBIT_PHOTOS = 36;
 export const DEFAULT_ORBIT_COUNT = 6;
@@ -346,6 +346,67 @@ export class FloatingPhotoOrbit {
       visible: false,
       side: THREE.DoubleSide,
     });
+
+    // 4. 点击聚焦特写时环绕相框慢转的 14 颗梦幻金星微尘
+    const spCount = 14;
+    const spPos = new Float32Array(spCount * 3);
+    const spPhases = new Float32Array(spCount);
+    const spSizes = new Float32Array(spCount);
+    for (let i = 0; i < spCount; i++) {
+      spPhases[i] = (i / spCount) * Math.PI * 2;
+      spSizes[i] = 10.0 + (i % 3) * 4.5;
+    }
+    this.focusSparkleGeom = new THREE.BufferGeometry();
+    this.focusSparklePosAttr = new THREE.BufferAttribute(spPos, 3);
+    this.focusSparklePosAttr.setUsage(THREE.DynamicDrawUsage);
+    this.focusSparkleGeom.setAttribute('position', this.focusSparklePosAttr);
+    this.focusSparkleGeom.setAttribute('aPhase', new THREE.BufferAttribute(spPhases, 1));
+    this.focusSparkleGeom.setAttribute('aSize', new THREE.BufferAttribute(spSizes, 1));
+    this.focusSparklePhases = spPhases;
+    this.focusSparkleUniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uColor: { value: new THREE.Color('#ffe49a') },
+    };
+    this.focusSparkleMat = new THREE.ShaderMaterial({
+      uniforms: this.focusSparkleUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: /* glsl */ `
+        attribute float aPhase;
+        attribute float aSize;
+        uniform float uTime;
+        uniform float uOpacity;
+        varying float vAlpha;
+        void main() {
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mv;
+          float tw = 0.55 + 0.45 * sin(uTime * 4.2 + aPhase * 3.0);
+          vAlpha = uOpacity * tw;
+          gl_PointSize = clamp(aSize * (4.2 / max(-mv.z, 1.0)), 2.5, 22.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        varying float vAlpha;
+        void main() {
+          if (vAlpha <= 0.004) discard;
+          vec2 uv = gl_PointCoord - 0.5;
+          float d = length(uv);
+          if (d > 0.5) discard;
+          float core = exp(-d * d * 34.0);
+          float rayH = exp(-abs(uv.y) * 26.0) * (1.0 - smoothstep(0.05, 0.48, abs(uv.x)));
+          float rayV = exp(-abs(uv.x) * 26.0) * (1.0 - smoothstep(0.05, 0.48, abs(uv.y)));
+          float alpha = clamp((core + (rayH + rayV) * 0.55) * vAlpha, 0.0, 1.0);
+          gl_FragColor = vec4(uColor * (1.0 + core * 0.5), alpha);
+        }
+      `,
+    });
+    this.focusSparkles = new THREE.Points(this.focusSparkleGeom, this.focusSparkleMat);
+    this.focusSparkles.visible = false;
+    this.focusSparkles.frustumCulled = false;
+    this.group.add(this.focusSparkles);
   }
 
   _buildCardVisualShell(cardIndex, photoMat, haloMat) {
@@ -745,6 +806,40 @@ export class FloatingPhotoOrbit {
       card.anchor.pos.copy(card.group.position);
       card.anchor.weight = ease * (1 - fbEase);
     }
+
+    // 5. 流金边框随公转角度微掠金属高光（克制不过曝）
+    const shimmerWave = 0.5 + 0.5 * Math.sin(elapsed * 1.9 + this.orbitAngle * 2.2);
+    this.frameGoldMat.emissiveIntensity = 0.09 + shimmerWave * 0.09;
+
+    // 6. 点击特写相框四周环绕慢转的 14 颗微光金星
+    if (this.focusSparkles) {
+      const fCard = hasFocus ? this.cards[this.focusedIndex] : null;
+      const fAlpha = fCard ? THREE.MathUtils.smoothstep(fCard.focusBlend, 0.25, 0.95) : 0;
+      this.focusSparkles.visible = fAlpha > 0.01;
+      if (this.focusSparkles.visible && fCard) {
+        this.focusSparkles.position.copy(fCard.group.position);
+        this.focusSparkles.quaternion.copy(fCard.group.quaternion);
+        this.focusSparkles.scale.copy(fCard.group.scale);
+        this.focusSparkleUniforms.uTime.value = elapsed;
+        this.focusSparkleUniforms.uOpacity.value = fAlpha * 0.86;
+        this.focusSparkleUniforms.uColor.value.copy(this._haloColor);
+
+        const posArr = this.focusSparklePosAttr.array;
+        const halfRim = CARD_SPAN * 0.56;
+        for (let s = 0; s < this.focusSparklePhases.length; s++) {
+          const a = this.focusSparklePhases[s] + elapsed * 0.42;
+          // 沿圆角相框外围柔和环绕飞舞
+          const ca = Math.cos(a);
+          const sa = Math.sin(a);
+          const sq = 1 / Math.pow(Math.pow(Math.abs(ca), 3.2) + Math.pow(Math.abs(sa), 3.2), 1 / 3.2);
+          const rad = halfRim * (0.98 + 0.06 * Math.sin(elapsed * 2.3 + s));
+          posArr[s * 3] = ca * sq * rad;
+          posArr[s * 3 + 1] = sa * sq * rad;
+          posArr[s * 3 + 2] = 0.04 + Math.sin(elapsed * 2.8 + s * 1.7) * 0.04;
+        }
+        this.focusSparklePosAttr.needsUpdate = true;
+      }
+    }
   }
 
   dispose() {
@@ -756,6 +851,8 @@ export class FloatingPhotoOrbit {
     this.backVelvetMat?.dispose();
     this.backFoilMat?.dispose();
     this.hitMat?.dispose();
+    this.focusSparkleGeom?.dispose();
+    this.focusSparkleMat?.dispose();
     for (const tex of this._ownedSharedTextures || []) {
       tex?.dispose();
     }
