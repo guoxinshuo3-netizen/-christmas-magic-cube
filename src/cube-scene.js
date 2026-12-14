@@ -8,11 +8,11 @@ import {
   createFaceEmblemTextures,
   createInnerSilkTextures,
   createRibbonTextures,
-} from './christmas-textures.js?v=20261214-2';
-import { ChristmasDiorama } from './christmas-diorama.js?v=20261214-2';
-import { FloatingPhotoOrbit } from './photo-orbit.js?v=20261214-2';
-import { ChristmasAtmosphere, createChristmasStudioEnv } from './christmas-atmosphere.js?v=20261214-2';
-import { ChristmasFireworkSystem, MagicWandSystem } from './christmas-magic-fx.js?v=20261214-2';
+} from './christmas-textures.js?v=20261214-3';
+import { ChristmasDiorama } from './christmas-diorama.js?v=20261214-3';
+import { FloatingPhotoOrbit } from './photo-orbit.js?v=20261214-3';
+import { ChristmasAtmosphere, createChristmasStudioEnv } from './christmas-atmosphere.js?v=20261214-3';
+import { ChristmasFireworkSystem, MagicWandSystem } from './christmas-magic-fx.js?v=20261214-3';
 
 const FACE_SPECS = [
   { id: 'front', axis: '+Z', normal: [0, 0, 1], rotation: [0, 0, 0], phase: 0.0, speedMul: 1.04, distMul: 1.0, role: 'side' },

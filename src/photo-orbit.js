@@ -3,7 +3,7 @@ import {
   createFramedPhotoTexture,
   createPhotoCardBackFoilTextures,
   createCardHaloTexture,
-} from './christmas-textures.js?v=20261214-2';
+} from './christmas-textures.js?v=20261214-3';
 
 export const MAX_ORBIT_PHOTOS = 36;
 export const DEFAULT_ORBIT_COUNT = 6;

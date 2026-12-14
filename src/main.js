@@ -1,8 +1,8 @@
-import { CubeScene } from './cube-scene.js?v=20261214-2';
-import { HandTracker } from './hand-tracker.js?v=20261214-2';
-import { ChristmasSoundFX } from './sound-fx.js?v=20261214-2';
-import { LocalPhotoStore, MAX_STORED_PHOTOS, loadImageElement } from './photo-store.js?v=20261214-2';
-import { createDefaultCardPreviewUrl } from './christmas-textures.js?v=20261214-2';
+import { CubeScene } from './cube-scene.js?v=20261214-3';
+import { HandTracker } from './hand-tracker.js?v=20261214-3';
+import { ChristmasSoundFX } from './sound-fx.js?v=20261214-3';
+import { LocalPhotoStore, MAX_STORED_PHOTOS, loadImageElement } from './photo-store.js?v=20261214-3';
+import { createDefaultCardPreviewUrl } from './christmas-textures.js?v=20261214-3';
 
 const ORBIT_PRESET_LABELS = [
   '星轨 01 · 主视觉',

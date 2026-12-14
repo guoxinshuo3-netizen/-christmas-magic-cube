@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createFrostHaloTexture } from './christmas-textures.js?v=20261214-2';
+import { createFrostHaloTexture } from './christmas-textures.js?v=20261214-3';
 
 /**
  * 使用 PMREMGenerator 构建定制圣诞影棚 PBR 环境反射贴图：
@@ -251,26 +251,58 @@ export class ChristmasAtmosphere {
   }
 
   _buildSnowfall() {
-    const count = 720;
+    const isMobile =
+      typeof window !== 'undefined' &&
+      ((typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
+        Math.min(window.innerWidth || 0, window.innerHeight || 0) <= 768);
+    const count = isMobile ? 920 : 1200;
+
     const basePos = new Float32Array(count * 3);
     const sizes = new Float32Array(count);
     const speeds = new Float32Array(count);
     const phases = new Float32Array(count);
-    const types = new Float32Array(count); // 0 = 六瓣晶莹雪花, 1 = 柔和虚化光斑
+    const types = new Float32Array(count); // 0 = 繁复六瓣冰晶雪花, 1 = 轻盈六角星芒雪花, 2 = 景深柔焦雪斑
+    const alphas = new Float32Array(count);
 
     for (let i = 0; i < count; i++) {
-      // 避开正中心礼盒主体，营造多景深环绕雪景
-      const layer = Math.random();
-      const radius = layer < 0.2 ? 2.4 + Math.random() * 2.8 : 4.2 + Math.random() * 14.0;
+      const tier = Math.random();
+      let radius;
+      let ySpread = 17.5;
+
+      if (tier < 0.34) {
+        // 1. 远中景细密小雪花（漫天飞雪层次）
+        radius = 4.5 + Math.random() * 14.5;
+        types[i] = Math.random() < 0.55 ? 1.0 : 0.0;
+        sizes[i] = 5.5 + Math.random() * 6.5;
+        speeds[i] = 0.55 + Math.random() * 0.55;
+        alphas[i] = 0.42 + Math.random() * 0.32;
+      } else if (tier < 0.70) {
+        // 2. 经典中号六瓣晶莹雪花（形态清晰、漫天舒展）
+        radius = 2.8 + Math.random() * 11.2;
+        types[i] = Math.random() < 0.72 ? 0.0 : 1.0;
+        sizes[i] = 14.0 + Math.random() * 14.0;
+        speeds[i] = 0.42 + Math.random() * 0.42;
+        alphas[i] = 0.56 + Math.random() * 0.30;
+      } else if (tier < 0.90) {
+        // 3. 华丽大号六瓣冰晶雪花（缓缓旋转飘落，一眼可见大雪花细节）
+        radius = 2.6 + Math.random() * 9.2;
+        types[i] = 0.0;
+        sizes[i] = 30.0 + Math.random() * 24.0;
+        speeds[i] = 0.28 + Math.random() * 0.30;
+        alphas[i] = 0.58 + Math.random() * 0.28;
+      } else {
+        // 4. 前景特写超大梦幻雪花 / 柔焦雪团（电影景深氛围，半透明不遮挡主体）
+        radius = 3.2 + Math.random() * 7.8;
+        types[i] = Math.random() < 0.52 ? 0.0 : 2.0;
+        sizes[i] = types[i] > 1.5 ? 44.0 + Math.random() * 28.0 : 42.0 + Math.random() * 22.0;
+        speeds[i] = 0.22 + Math.random() * 0.24;
+        alphas[i] = types[i] > 1.5 ? 0.20 + Math.random() * 0.16 : 0.40 + Math.random() * 0.24;
+      }
+
       const theta = Math.random() * Math.PI * 2;
       basePos[i * 3] = Math.cos(theta) * radius;
-      basePos[i * 3 + 1] = (Math.random() - 0.5) * 16.0;
+      basePos[i * 3 + 1] = (Math.random() - 0.5) * ySpread;
       basePos[i * 3 + 2] = Math.sin(theta) * radius;
-
-      const isBokehFlake = layer < 0.14 || layer > 0.78;
-      types[i] = isBokehFlake ? 1.0 : 0.0;
-      sizes[i] = isBokehFlake ? 9.5 + Math.random() * 11.5 : 8.5 + Math.random() * 11.5;
-      speeds[i] = 0.35 + Math.random() * 0.65;
       phases[i] = Math.random() * Math.PI * 2;
     }
 
@@ -280,6 +312,7 @@ export class ChristmasAtmosphere {
     geom.setAttribute('aSpeed', new THREE.BufferAttribute(speeds, 1));
     geom.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
     geom.setAttribute('aType', new THREE.BufferAttribute(types, 1));
+    geom.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
 
     this.snowUniforms = {
       uTime: { value: 0 },
@@ -297,12 +330,13 @@ export class ChristmasAtmosphere {
       uniforms: this.snowUniforms,
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       vertexShader: /* glsl */ `
         attribute float aSize;
         attribute float aSpeed;
         attribute float aPhase;
         attribute float aType;
+        attribute float aAlpha;
 
         uniform float uTime;
         uniform float uSwirlAngle;
@@ -316,26 +350,28 @@ export class ChristmasAtmosphere {
         varying float vRot;
         varying float vType;
         varying float vAlpha;
+        varying float vShimmer;
 
         void main() {
           vec3 p = position;
 
-          // 自然飘落 + 暴雪旋风垂直无缝循环
-          float heightSpan = 16.0;
+          // 自然飘落 + 垂直无缝循环（大雪花更轻缓，小雪花略轻快）
+          float heightSpan = 17.5;
           float gustAbs = abs(uGustStrength);
-          float fall = uTime * aSpeed * (0.82 + uOpenness * 0.42);
+          float fall = uTime * aSpeed * (0.92 + uOpenness * 0.36);
           p.y = mod(p.y - fall + heightSpan * 0.5, heightSpan) - heightSpan * 0.5;
 
-          // 柔和微风摇曳 + 挥手暴雪斜向旋流推力
-          p.x += sin(uTime * (0.55 + aSpeed * 0.35) + aPhase) * 0.45;
-          p.z += cos(uTime * (0.48 + aSpeed * 0.30) + aPhase * 1.3) * 0.45;
-          p.x += sin(p.y * 0.35 + uGustOffset * 0.45 + aPhase) * (0.65 * gustAbs);
-          p.y += sin(uTime * 3.8 + aPhase) * (0.28 * gustAbs);
+          // 轻盈微风 S 形摇曳 + 挥手暴雪斜向旋流推力
+          float swayScale = mix(0.38, 0.78, smoothstep(8.0, 50.0, aSize));
+          p.x += sin(uTime * (0.48 + aSpeed * 0.38) + aPhase) * swayScale;
+          p.z += cos(uTime * (0.42 + aSpeed * 0.32) + aPhase * 1.37) * swayScale;
+          p.x += sin(p.y * 0.35 + uGustOffset * 0.45 + aPhase) * (0.75 * gustAbs);
+          p.y += sin(uTime * 3.6 + aPhase) * (0.28 * gustAbs);
 
           // 手掌张开与暴雪旋风时，雪花随风优雅盘旋加速（严格满足 edge0 < edge1）
           float distXZ = length(p.xz);
-          float swirlWeight = 1.0 - smoothstep(2.2, 17.0, distXZ);
-          float rotY = uSwirlAngle * (0.35 + 0.65 * swirlWeight) + uGustStrength * (0.45 + 0.55 * swirlWeight) * 0.45;
+          float swirlWeight = 1.0 - smoothstep(2.2, 18.0, distXZ);
+          float rotY = uSwirlAngle * (0.32 + 0.68 * swirlWeight) + uGustStrength * (0.45 + 0.55 * swirlWeight) * 0.45;
           float c = cos(rotY);
           float s = sin(rotY);
           p.xz = mat2(c, -s, s, c) * p.xz;
@@ -353,15 +389,21 @@ export class ChristmasAtmosphere {
           vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mvPosition;
 
-          float depth = max(-mvPosition.z, 1.2);
-          float depthFade = (1.0 - smoothstep(6.5, 26.0, depth)) * smoothstep(2.4, 4.6, depth);
-          float verticalFade = 1.0 - smoothstep(5.8, 8.0, abs(p.y));
+          float depth = max(-mvPosition.z, 1.0);
+          float nearFade = smoothstep(1.5, 3.2, depth);
+          float farFade = 1.0 - smoothstep(11.0, 29.0, depth);
+          float verticalFade = 1.0 - smoothstep(6.6, 8.75, abs(p.y));
 
-          vRot = aPhase + uTime * (0.35 + aSpeed * 0.45 + gustAbs * 0.9) * (aPhase > 3.14 ? 1.0 : -1.0);
+          float spinDir = aPhase > 3.14159 ? 1.0 : -1.0;
+          float spinRate = mix(0.65, 0.24, smoothstep(10.0, 54.0, aSize));
+          vRot = aPhase + uTime * (spinRate + aSpeed * 0.32 + gustAbs * 0.85) * spinDir;
           vType = aType;
-          vAlpha = depthFade * verticalFade * (aType > 0.5 ? 0.24 : 0.64) * (1.0 + gustAbs * 0.25);
+          vShimmer = 0.84 + 0.16 * sin(uTime * (1.8 + aSpeed * 1.4) + aPhase * 2.7);
+          vAlpha = aAlpha * nearFade * farFade * verticalFade * (1.0 + gustAbs * 0.18);
 
-          gl_PointSize = clamp((aSize * uPixelRatio) * (4.8 / depth), 2.0, 22.0);
+          // 景深透视缩放：兼顾手机竖屏远镜距与桌面端，清晰呈现大大小小雪花的视觉层次
+          float maxPt = 72.0 * uPixelRatio;
+          gl_PointSize = clamp((aSize * uPixelRatio) * (7.2 / depth), 2.2, maxPt);
         }
       `,
       fragmentShader: /* glsl */ `
@@ -370,20 +412,22 @@ export class ChristmasAtmosphere {
         varying float vRot;
         varying float vType;
         varying float vAlpha;
+        varying float vShimmer;
 
         void main() {
+          if (vAlpha <= 0.004) discard;
           vec2 uv = gl_PointCoord - 0.5;
           float dist = length(uv);
           if (dist > 0.5) discard;
 
           float alpha = 0.0;
-          if (vType > 0.5) {
-            // 远/近景柔和光学虚化雪斑（Soft Bokeh，严格满足 edge0 < edge1）
-            float disc = 1.0 - smoothstep(0.14, 0.5, dist);
-            float rim = (1.0 - smoothstep(0.32, 0.46, dist)) * smoothstep(0.18, 0.34, dist) * 0.25;
-            alpha = (disc * 0.72 + rim);
+          if (vType > 1.5) {
+            // 景深柔和虚化大雪斑（Soft Bokeh，严格满足 edge0 < edge1）
+            float disc = 1.0 - smoothstep(0.08, 0.5, dist);
+            float rim = (1.0 - smoothstep(0.30, 0.46, dist)) * smoothstep(0.16, 0.32, dist) * 0.22;
+            alpha = disc * disc * 0.78 + rim;
           } else {
-            // 程序化六瓣晶莹雪花（6-fold crystalline snowflake，严格满足 edge0 < edge1）
+            // 旋转至雪花局部坐标系并折叠至 60° 六重对称扇区
             float c = cos(vRot);
             float s = sin(vRot);
             vec2 p = mat2(c, -s, s, c) * uv;
@@ -392,30 +436,43 @@ export class ChristmasAtmosphere {
             float a = atan(p.y, p.x + 1e-6);
             float sector = 3.14159265 / 3.0;
             float fa = abs(mod(a + sector * 0.5, sector) - sector * 0.5);
-
-            // 沿主晶轴投影
             vec2 q = vec2(cos(fa), sin(fa)) * r;
 
-            // 主晶干
-            float mainArm = (1.0 - smoothstep(0.008, 0.038, q.y)) * (1.0 - smoothstep(0.34, 0.47, q.x));
-            // 第一组 60° 晶枝
-            float b1 = abs((q.x - 0.17) * 0.866 - q.y * 0.5);
-            float branch1 = (1.0 - smoothstep(0.006, 0.026, b1)) * step(0.14, q.x) * (1.0 - smoothstep(0.24, 0.36, r));
-            // 第二组 60° 晶枝
-            float b2 = abs((q.x - 0.30) * 0.866 - q.y * 0.5);
-            float branch2 = (1.0 - smoothstep(0.005, 0.022, b2)) * step(0.28, q.x) * (1.0 - smoothstep(0.35, 0.45, r));
-            // 晶芯发光点
-            float core = 1.0 - smoothstep(0.02, 0.12, r);
-            float halo = (1.0 - smoothstep(0.0, 0.48, r)) * 0.22;
+            if (vType < 0.5) {
+              // 繁复精致六瓣冰晶雪花（主晶轴 + 两层 60° 晶枝 + 中心六角晶环）
+              float mainArm = (1.0 - smoothstep(0.010, 0.036, q.y)) * (1.0 - smoothstep(0.37, 0.48, q.x));
+              float tipDiamond = (1.0 - smoothstep(0.018, 0.045, abs(q.x - 0.38) + q.y * 1.4)) * step(0.30, q.x);
 
-            alpha = clamp(max(max(mainArm, core), max(branch1, branch2)) + halo, 0.0, 1.0);
+              float b1 = abs((q.x - 0.16) * 0.866 - q.y * 0.5);
+              float branch1 = (1.0 - smoothstep(0.008, 0.028, b1)) * step(0.13, q.x) * (1.0 - smoothstep(0.27, 0.37, r));
+
+              float b2 = abs((q.x - 0.28) * 0.866 - q.y * 0.5);
+              float branch2 = (1.0 - smoothstep(0.007, 0.024, b2)) * step(0.25, q.x) * (1.0 - smoothstep(0.36, 0.45, r));
+
+              float coreRing = (1.0 - smoothstep(0.012, 0.030, abs(q.x - 0.095))) * (1.0 - smoothstep(0.055, 0.09, q.y));
+              float coreDot = 1.0 - smoothstep(0.018, 0.068, r);
+              float softHalo = (1.0 - smoothstep(0.0, 0.48, r)) * 0.14;
+
+              float crystal = max(max(mainArm, tipDiamond), max(branch1, branch2));
+              crystal = max(crystal, max(coreRing, coreDot));
+              alpha = clamp(crystal + softHalo, 0.0, 1.0);
+            } else {
+              // 轻盈六角星芒小雪花（细腻晶亮，和小雪点/大冰晶形成丰富对比）
+              float starArm = (1.0 - smoothstep(0.012, 0.044, q.y)) * (1.0 - smoothstep(0.26, 0.46, q.x));
+              float bMid = abs((q.x - 0.20) * 0.866 - q.y * 0.5);
+              float subBranch = (1.0 - smoothstep(0.010, 0.030, bMid)) * step(0.16, q.x) * (1.0 - smoothstep(0.28, 0.38, r));
+              float core = 1.0 - smoothstep(0.03, 0.14, r);
+              float halo = (1.0 - smoothstep(0.0, 0.46, r)) * 0.18;
+              alpha = clamp(max(max(starArm, subBranch), core) + halo, 0.0, 1.0);
+            }
           }
 
-          vec3 warmSnow = vec3(1.0, 0.96, 0.90);
-          vec3 iceSnow = vec3(0.86, 0.96, 1.0);
-          vec3 col = mix(warmSnow, iceSnow, uThemeMix);
+          // 克制雪白亮度（< 0.94，严格低于 Bloom 阈值 1.12，大雪花清晰晶莹绝不泛白刺眼）
+          vec3 warmSnow = vec3(0.92, 0.90, 0.86);
+          vec3 iceSnow = vec3(0.84, 0.93, 0.98);
+          vec3 col = mix(warmSnow, iceSnow, uThemeMix) * vShimmer;
 
-          gl_FragColor = vec4(col, alpha * vAlpha);
+          gl_FragColor = vec4(col, clamp(alpha * vAlpha, 0.0, 0.92));
         }
       `,
     });
