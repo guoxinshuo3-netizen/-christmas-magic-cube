@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createFrostHaloTexture } from './christmas-textures.js?v=20261214-1';
+import { createFrostHaloTexture } from './christmas-textures.js?v=20261214-2';
 
 /**
  * 使用 PMREMGenerator 构建定制圣诞影棚 PBR 环境反射贴图：
@@ -433,9 +433,9 @@ export class ChristmasAtmosphere {
     const frostTex = createFrostHaloTexture();
     this.frostMat = new THREE.MeshBasicMaterial({
       map: frostTex,
-      color: 0xffdea0,
+      color: 0xe6c484,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.26,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,

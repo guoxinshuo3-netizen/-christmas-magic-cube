@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createSoftGlowTexture, createStarburstTexture } from './christmas-textures.js?v=20261214-1';
+import { createSoftGlowTexture, createStarburstTexture } from './christmas-textures.js?v=20261214-2';
 
 const MAX_FILAMENTS = 10;
 
@@ -241,13 +241,13 @@ export class ChristmasDiorama {
     ];
     const snowGeom = new THREE.LatheGeometry(snowProfile, 56);
     this.snowMat = new THREE.MeshPhysicalMaterial({
-      color: 0xe2eaf5,
-      roughness: 0.80,
+      color: 0xcbd6e4,
+      roughness: 0.86,
       metalness: 0.02,
-      clearcoat: 0.12,
-      clearcoatRoughness: 0.48,
-      emissive: 0x101c2c,
-      emissiveIntensity: 0.02,
+      clearcoat: 0.06,
+      clearcoatRoughness: 0.55,
+      emissive: 0x0a1320,
+      emissiveIntensity: 0.0,
     });
     const snowMound = new THREE.Mesh(snowGeom, this.snowMat);
     this.pedestalGroup.add(snowMound);
@@ -991,27 +991,26 @@ export class ChristmasDiorama {
     const starBreath = 1 + Math.sin(elapsed * 3.2) * 0.06;
     const starPulse = 1 + Math.sin(elapsed * 3.2) * 0.08 + pulseBoost * 0.20;
     const openVis = THREE.MathUtils.smoothstep(openness, 0.01, 0.14);
-    this.starMat.emissiveIntensity = (0.55 + bloomEase * 0.72) * starBreath + pulseBoost * 0.75;
-    this.starburstSprite.scale.setScalar((0.20 + bloomEase * 0.30) * starPulse);
-    this.starburstMat.opacity = Math.min(0.32, openVis * (0.07 + bloomEase * 0.21 + pulseBoost * 0.07));
+    this.starMat.emissiveIntensity = (0.65 + bloomEase * 0.82) * starBreath + pulseBoost * 0.78;
+    this.starburstSprite.scale.setScalar((0.18 + bloomEase * 0.28) * starPulse);
+    this.starburstMat.opacity = Math.min(0.28, openVis * (0.06 + bloomEase * 0.18 + pulseBoost * 0.06));
     this.starburstMat.rotation = elapsed * 0.22;
 
-    this.coreGlowMat.opacity = Math.min(0.06, openVis * (0.012 + bloomEase * 0.038 + pulseBoost * 0.012));
-    this.coreGlowSprite.scale.set(0.70 + bloomEase * 0.28, 0.85 + bloomEase * 0.34, 1);
+    this.coreGlowMat.opacity = Math.min(0.04, openVis * (0.01 + bloomEase * 0.025 + pulseBoost * 0.01));
+    this.coreGlowSprite.scale.set(0.65 + bloomEase * 0.24, 0.78 + bloomEase * 0.28, 1);
 
     // 核心暖金灯光克制照明，保留深翠冷杉与积雪裙边的锐利层次
     this.coreLight.intensity =
-      (0.08 + Math.pow(bloomEase, 0.85) * 1.02 + Math.sin(elapsed * 2.8) * 0.04 * bloomEase) + pulseBoost * 1.05;
-    this.starLight.intensity = (0.05 + bloomEase * 0.45 * starBreath) + pulseBoost * 0.52;
-    this.ringGemMat.emissiveIntensity = 0.30 + bloomEase * 0.82 + pulseBoost * 0.65;
+      (0.06 + Math.pow(bloomEase, 0.85) * 0.72 + Math.sin(elapsed * 2.8) * 0.03 * bloomEase) + pulseBoost * 0.85;
+    this.starLight.intensity = (0.04 + bloomEase * 0.34 * starBreath) + pulseBoost * 0.42;
+    this.ringGemMat.emissiveIntensity = 0.28 + bloomEase * 0.72 + pulseBoost * 0.55;
 
-    // 4. 64 颗珠宝小灯珠错峰呼吸闪烁
+    // 4. 64 颗珠宝小灯珠错峰呼吸闪烁（高亮峰值略高于 1.12 阈值，在深绿松枝上闪耀精致星点）
     for (const item of this.fairyMaterials) {
       const wave = 0.5 + 0.5 * Math.sin(elapsed * item.speed + item.phase);
-      const baseGlow = (0.28 + bloomEase * 1.02) * (0.55 + 0.55 * wave * wave);
+      const baseGlow = (0.34 + bloomEase * 1.15) * (0.55 + 0.55 * wave * wave);
       item.mat.emissiveIntensity = baseGlow + pulseBoost * (0.65 + 0.35 * wave);
     }
-
     this.stardustUniforms.uTime.value = elapsed;
     this.stardustUniforms.uOpenness.value = openness;
 

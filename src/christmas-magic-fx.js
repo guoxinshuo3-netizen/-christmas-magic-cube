@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createStarburstTexture, createSoftGlowTexture } from './christmas-textures.js?v=20261214-1';
+import { createStarburstTexture, createSoftGlowTexture } from './christmas-textures.js?v=20261214-2';
 
 const FIREWORK_SLOTS = 6;
 const PARTICLES_PER_FIREWORK = 280;

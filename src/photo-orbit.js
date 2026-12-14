@@ -3,7 +3,7 @@ import {
   createFramedPhotoTexture,
   createPhotoCardBackFoilTextures,
   createCardHaloTexture,
-} from './christmas-textures.js?v=20261214-1';
+} from './christmas-textures.js?v=20261214-2';
 
 export const MAX_ORBIT_PHOTOS = 36;
 export const DEFAULT_ORBIT_COUNT = 6;
@@ -289,13 +289,13 @@ export class FloatingPhotoOrbit {
   _initSharedAssets(velvetTextures) {
     // 1. 一体成型圆角香槟金珠宝边框材质
     this.frameGoldMat = new THREE.MeshPhysicalMaterial({
-      color: 0xf4d68c,
-      metalness: 0.92,
-      roughness: 0.18,
-      clearcoat: 0.72,
-      clearcoatRoughness: 0.12,
-      emissive: 0x3d2608,
-      emissiveIntensity: 0.22,
+      color: 0xe6c77c,
+      metalness: 0.90,
+      roughness: 0.22,
+      clearcoat: 0.45,
+      clearcoatRoughness: 0.18,
+      emissive: 0x2b1a05,
+      emissiveIntensity: 0.10,
     });
 
     // 2. 背面高定丝绒 + 烫金雪花衬底（共享 1 套纹理）
@@ -438,29 +438,24 @@ export class FloatingPhotoOrbit {
         size: texSize,
       });
 
-      // 通透自发光画廊材质：任何角度皆鲜活明亮、色彩保真，绝不陷入暗部发灰，同时稳稳低于 Bloom 阈值 0.96
-      const photoMat = new THREE.MeshStandardMaterial({
-        color: 0xd4d4d4,
+      // 纯净不受光画廊材质（MeshBasicMaterial）：完全免疫场景直射光/点光源/环境反射叠加过曝，
+      // 哪怕照片含纯白底也稳稳低于 Bloom 阈值（1.12），任何 360° 角度都清晰锐利、色彩保真！
+      const photoMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0.82, 0.82, 0.82),
         map: photoTex,
-        roughness: 0.44,
-        metalness: 0.0,
-        envMapIntensity: 0.28,
-        emissive: new THREE.Color(0xffffff),
-        emissiveMap: photoTex,
-        emissiveIntensity: 0.66,
+        toneMapped: true,
       });
 
-      // 每张卡独立的轻量化柔和光环材质（支持悬停/特写独立亮起，共享同一份贴图零显存开销）
+      // 每张卡独立的轻量化柔和光环材质（极克制微光勾边，绝不发白糊图）
       const haloMat = new THREE.MeshBasicMaterial({
         map: this._haloTex,
         color: this._haloColor.clone(),
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.15,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
       });
-
       const { cardGroup, hitMesh } = this._buildCardVisualShell(i, photoMat, haloMat);
       cardGroup.visible = false;
       this.group.add(cardGroup);
@@ -483,6 +478,7 @@ export class FloatingPhotoOrbit {
         anchor,
         focusBlend: 0,
         hoverBlend: 0,
+        brightness: 0.82,
       });
     }
 
@@ -512,7 +508,6 @@ export class FloatingPhotoOrbit {
     const prevTex = card.photoTex;
     card.photoTex = nextTex;
     card.photoMat.map = nextTex;
-    card.photoMat.emissiveMap = nextTex;
     card.photoMat.needsUpdate = true;
     if (prevTex && prevTex !== nextTex) {
       prevTex.dispose();
@@ -733,19 +728,19 @@ export class FloatingPhotoOrbit {
         card.group.scale.setScalar(orbitScale);
       }
 
-      // 4. 动态聚光质感：特写时聚焦卡鲜亮发光、背景卡轻柔退暗衬托层次；悬停时星光背晕柔和亮起
+      // 4. 动态聚光质感：纯色彩缩放（绝不叠加直射光），特写时清晰明亮（0.94）、常规（0.82）、背景卡轻柔退暗（0.42）
       const isBgDimmed = hasFocus && i !== this.focusedIndex;
-      const targetEmissive = isBgDimmed
-        ? 0.36
-        : (0.66 + card.hoverBlend * 0.08 + fbEase * 0.10);
-      card.photoMat.emissiveIntensity = expSmooth(card.photoMat.emissiveIntensity, targetEmissive, 8.0, dt);
+      const targetBrightness = isBgDimmed
+        ? 0.42
+        : (0.82 + card.hoverBlend * 0.06 + fbEase * 0.12);
+      card.brightness = expSmooth(card.brightness ?? 0.82, targetBrightness, 8.0, dt);
+      card.photoMat.color.setScalar(card.brightness);
 
       const haloPulse = 0.88 + 0.12 * Math.sin(elapsed * 2.2 + slot.bobPhase);
       const targetHaloOp = isBgDimmed
-        ? 0.14
-        : Math.min(0.85, (0.38 + card.hoverBlend * 0.36 + fbEase * 0.38) * haloPulse) * ease;
+        ? 0.05
+        : Math.min(0.32, (0.14 + card.hoverBlend * 0.14 + fbEase * 0.16) * haloPulse) * ease;
       card.haloMat.opacity = expSmooth(card.haloMat.opacity, targetHaloOp, 8.5, dt);
-
       // 更新供圣诞树牵引引力丝使用的锚点
       card.anchor.pos.copy(card.group.position);
       card.anchor.weight = ease * (1 - fbEase);

@@ -1976,11 +1976,11 @@ export function renderFramedPhotoCanvas(imageOrNull, {
   const idx = ((faceIndex % 6) + 6) % 6;
   const meta = DEFAULT_CARD_META[idx];
 
-  // 1. 清爽纯净的暖象牙丝绸画廊卡纸底（明亮干净不发暗发灰，同时稳稳低于 Bloom 阈值）
+  // 1. 雅致温润的香槟米色画廊卡纸底（绝不刺眼发白，突出中心照片主角）
   const matGrad = ctx.createLinearGradient(0, 0, TEX_SIZE, TEX_SIZE);
-  matGrad.addColorStop(0, '#fcfaf4');
-  matGrad.addColorStop(0.55, '#f6f0e4');
-  matGrad.addColorStop(1, '#eee4d2');
+  matGrad.addColorStop(0, '#e8dfd0');
+  matGrad.addColorStop(0.55, '#dfd3be');
+  matGrad.addColorStop(1, '#d1c1a4');
   ctx.fillStyle = matGrad;
   ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
 
@@ -2084,15 +2084,8 @@ export function renderFramedPhotoCanvas(imageOrNull, {
     drawDefaultChristmasCard(ctx, winX, winY, winW, winH, idx);
   }
 
-  // 博物馆级极淡防反光水晶玻璃斜向微光（增强悬浮晶莹感，绝不遮挡画面）
-  const glassSheen = ctx.createLinearGradient(winX, winY, winX + winW * 0.65, winY + winH * 0.55);
-  glassSheen.addColorStop(0.0, 'rgba(255, 255, 255, 0.12)');
-  glassSheen.addColorStop(0.28, 'rgba(255, 255, 255, 0.03)');
-  glassSheen.addColorStop(0.55, 'rgba(255, 255, 255, 0.0)');
-  ctx.fillStyle = glassSheen;
-  ctx.fillRect(winX, winY, winW, winH);
+  // 去掉发白反光遮罩，保持照片原汁原味的锐利对比度
   ctx.restore();
-
   // 精致香槟金圆角极细内镶边
   ctx.save();
   ctx.strokeStyle = 'rgba(202, 162, 90, 0.58)';

@@ -8,11 +8,11 @@ import {
   createFaceEmblemTextures,
   createInnerSilkTextures,
   createRibbonTextures,
-} from './christmas-textures.js?v=20261214-1';
-import { ChristmasDiorama } from './christmas-diorama.js?v=20261214-1';
-import { FloatingPhotoOrbit } from './photo-orbit.js?v=20261214-1';
-import { ChristmasAtmosphere, createChristmasStudioEnv } from './christmas-atmosphere.js?v=20261214-1';
-import { ChristmasFireworkSystem, MagicWandSystem } from './christmas-magic-fx.js?v=20261214-1';
+} from './christmas-textures.js?v=20261214-2';
+import { ChristmasDiorama } from './christmas-diorama.js?v=20261214-2';
+import { FloatingPhotoOrbit } from './photo-orbit.js?v=20261214-2';
+import { ChristmasAtmosphere, createChristmasStudioEnv } from './christmas-atmosphere.js?v=20261214-2';
+import { ChristmasFireworkSystem, MagicWandSystem } from './christmas-magic-fx.js?v=20261214-2';
 
 const FACE_SPECS = [
   { id: 'front', axis: '+Z', normal: [0, 0, 1], rotation: [0, 0, 0], phase: 0.0, speedMul: 1.04, distMul: 1.0, role: 'side' },
@@ -538,7 +538,7 @@ export class CubeScene {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMappingExposure = 0.94;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
@@ -550,11 +550,10 @@ export class CubeScene {
     try {
       this.envRenderTarget = createChristmasStudioEnv(this.renderer);
       this.scene.environment = this.envRenderTarget.texture;
-      this.scene.environmentIntensity = 0.92;
+      this.scene.environmentIntensity = 0.76;
     } catch (envErr) {
       console.warn('[CubeScene] 环境反射贴图初始化失败，已降级为直接光照渲染：', envErr);
     }
-
     this.camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 100);
     this._updateCameraPosition();
 
@@ -597,10 +596,9 @@ export class CubeScene {
         const renderPass = new RenderPass(this.scene, this.camera);
         candidateComposer.addPass(renderPass);
 
-        // 精选 Bloom 参数：阈值 0.96 确保圣诞树身、雪裙、金属丝带与照片绝不泛白糊光，仅高亮星心与礼花绽放精致辉光
-        const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.30, 0.46, 0.96);
+        // 精选 Bloom 参数：阈值 1.12 严格高于漫反射白雪/照片卡片，仅真正高亮的彩灯、伯利恒星与礼花绽放细腻辉光
+        const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.22, 0.40, 1.12);
         candidateComposer.addPass(bloomPass);
-
         const outputPass = new OutputPass();
         candidateComposer.addPass(outputPass);
 
@@ -643,24 +641,24 @@ export class CubeScene {
   }
 
   _initLighting() {
-    this.ambientLight = new THREE.AmbientLight(0xd8c8b8, 0.35);
+    this.ambientLight = new THREE.AmbientLight(0xd8c8b8, 0.28);
     this.scene.add(this.ambientLight);
 
-    this.hemiLight = new THREE.HemisphereLight(0xffe6c2, 0x10182a, 0.58);
+    this.hemiLight = new THREE.HemisphereLight(0xffe6c2, 0x10182a, 0.45);
     this.scene.add(this.hemiLight);
 
-    // 主暖金光（勾勒蝴蝶结丝带纹理与浮雕雪花）
-    this.keyLight = new THREE.DirectionalLight(0xfff0d4, 2.25);
+    // 主暖金光（勾勒蝴蝶结丝带纹理与冷杉枝叶层次，克制不过曝）
+    this.keyLight = new THREE.DirectionalLight(0xfff0d4, 1.75);
     this.keyLight.position.set(5.4, 7.2, 6.0);
     this.scene.add(this.keyLight);
 
     // 冷月光/极光轮廓背光（形成电影级冷暖分离）
-    this.rimLight = new THREE.DirectionalLight(0x66d8ff, 1.55);
+    this.rimLight = new THREE.DirectionalLight(0x66d8ff, 1.20);
     this.rimLight.position.set(-6.2, 3.8, -5.8);
     this.scene.add(this.rimLight);
 
     // 底部与侧方氛围补光（酒红暖光 <-> 蓝紫冰光）
-    this.fillLight = new THREE.DirectionalLight(0xd83454, 0.85);
+    this.fillLight = new THREE.DirectionalLight(0xd83454, 0.68);
     this.fillLight.position.set(-3.2, -4.6, 3.8);
     this.scene.add(this.fillLight);
   }
@@ -1765,12 +1763,12 @@ export class CubeScene {
     // 9. 更新 360° 极光雪夜氛围（穹顶极光、3D 六瓣雪花、霜雪星阵、远景 Bokeh）
     this.atmosphere.update(this.elapsed, dt, open);
 
-    // 动态微调 Bloom 强度（阈值 0.96，基础 0.28~0.33，盛典爆发峰值 <= 0.50，树身与照片始终清晰锐利）
+    // 动态微调 Bloom 强度（阈值 1.12，基础 0.18~0.22，盛典爆发峰值 <= 0.38，星空深邃、树身与照片始终清晰锐利）
     this.bloomPulse *= Math.exp(-2.8 * dt);
     if (this.bloomPulse < 0.002) this.bloomPulse = 0;
     if (this.usePostProcessing && this.composer) {
       if (this.bloomPass) {
-        this.bloomPass.strength = 0.28 + open * 0.05 + this.bloomPulse;
+        this.bloomPass.strength = 0.18 + open * 0.04 + this.bloomPulse;
       }
       try {
         this.composer.render();
