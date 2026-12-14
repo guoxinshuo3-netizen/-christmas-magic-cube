@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createFrostHaloTexture } from './christmas-textures.js';
+import { createFrostHaloTexture } from './christmas-textures.js?v=20261214-1';
 
 /**
  * 使用 PMREMGenerator 构建定制圣诞影棚 PBR 环境反射贴图：

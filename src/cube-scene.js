@@ -8,11 +8,11 @@ import {
   createFaceEmblemTextures,
   createInnerSilkTextures,
   createRibbonTextures,
-} from './christmas-textures.js';
-import { ChristmasDiorama } from './christmas-diorama.js';
-import { FloatingPhotoOrbit } from './photo-orbit.js';
-import { ChristmasAtmosphere, createChristmasStudioEnv } from './christmas-atmosphere.js';
-import { ChristmasFireworkSystem, MagicWandSystem } from './christmas-magic-fx.js';
+} from './christmas-textures.js?v=20261214-1';
+import { ChristmasDiorama } from './christmas-diorama.js?v=20261214-1';
+import { FloatingPhotoOrbit } from './photo-orbit.js?v=20261214-1';
+import { ChristmasAtmosphere, createChristmasStudioEnv } from './christmas-atmosphere.js?v=20261214-1';
+import { ChristmasFireworkSystem, MagicWandSystem } from './christmas-magic-fx.js?v=20261214-1';
 
 const FACE_SPECS = [
   { id: 'front', axis: '+Z', normal: [0, 0, 1], rotation: [0, 0, 0], phase: 0.0, speedMul: 1.04, distMul: 1.0, role: 'side' },
@@ -418,7 +418,9 @@ export class CubeScene {
     this._tapMultiTouch = false;
     this._lastHoverCheckAt = 0;
     this.onPhotoFocusChange = null;
-
+    this.onContextLost = null;
+    this.onContextRestored = null;
+    this._contextLost = false;
     this.idlePauseUntil = 0;
     this.elapsed = 0;
     this.faces = [];
@@ -522,8 +524,8 @@ export class CubeScene {
   }
 
   _initRendererAndComposer() {
-    const w = Math.max(window.innerWidth || 1, 1);
-    const h = Math.max(window.innerHeight || 1, 1);
+    const w = Math.max(this.canvas?.clientWidth || window.innerWidth || 1, 1);
+    const h = Math.max(this.canvas?.clientHeight || window.innerHeight || 1, 1);
     const isMobile = this._isMobileDevice();
     const dpr = this._getRenderPixelRatio();
 
@@ -556,7 +558,7 @@ export class CubeScene {
     this.camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 100);
     this._updateCameraPosition();
 
-    // 电影级后处理管线：移动端自动收敛 samples: 0 与 dpr <= 1.5；异常或不支持时自动降级为直接渲染
+    // 电影级后处理管线：严格校验 HalfFloat FBO 渲染与线性采样能力 + 实测 Framebuffer 完整性，不完整时立即降级原生直接渲染（杜绝移动端黑屏）
     this.composer = null;
     this.renderPass = null;
     this.bloomPass = null;
@@ -564,47 +566,74 @@ export class CubeScene {
     this.usePostProcessing = false;
 
     let renderTarget = null;
+    let candidateComposer = null;
     try {
+      const gl = this.renderer.getContext();
       const isWebGL2 = this.renderer.capabilities.isWebGL2;
       const rtSamples = !isMobile && isWebGL2 ? 4 : 0;
       const supportsHalfFloatRT = isWebGL2
         ? this.renderer.extensions.has('EXT_color_buffer_float') ||
           this.renderer.extensions.has('EXT_color_buffer_half_float')
         : this.renderer.extensions.has('EXT_color_buffer_half_float');
-      const rtType = supportsHalfFloatRT ? THREE.HalfFloatType : THREE.UnsignedByteType;
+      const supportsHalfFloatLinear = isWebGL2
+        ? true
+        : this.renderer.extensions.has('OES_texture_half_float_linear');
 
-      renderTarget = new THREE.WebGLRenderTarget(
-        Math.max(1, Math.floor(w * dpr)),
-        Math.max(1, Math.floor(h * dpr)),
-        {
-          type: rtType,
-          samples: rtSamples,
+      // UnrealBloomPass 内部固定使用 HalfFloatType + LinearFilter，若 GPU 不支持必须直接降级原生渲染，否则会静默输出纯黑画面
+      if (supportsHalfFloatRT && supportsHalfFloatLinear) {
+        renderTarget = new THREE.WebGLRenderTarget(
+          Math.max(1, Math.floor(w * dpr)),
+          Math.max(1, Math.floor(h * dpr)),
+          {
+            type: THREE.HalfFloatType,
+            samples: rtSamples,
+          }
+        );
+
+        candidateComposer = new EffectComposer(this.renderer, renderTarget);
+        candidateComposer.setPixelRatio(dpr);
+        candidateComposer.setSize(w, h);
+
+        const renderPass = new RenderPass(this.scene, this.camera);
+        candidateComposer.addPass(renderPass);
+
+        // 精选 Bloom 参数：阈值 0.96 确保圣诞树身、雪裙、金属丝带与照片绝不泛白糊光，仅高亮星心与礼花绽放精致辉光
+        const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.30, 0.46, 0.96);
+        candidateComposer.addPass(bloomPass);
+
+        const outputPass = new OutputPass();
+        candidateComposer.addPass(outputPass);
+
+        // 在当前设备 GPU 上实测主渲染目标与 Bloom 高光渲染目标的帧缓冲完整性
+        this.renderer.setRenderTarget(renderTarget);
+        const mainFboStatus = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+        this.renderer.setRenderTarget(bloomPass.renderTargetBright);
+        const bloomFboStatus = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+        this.renderer.setRenderTarget(null);
+
+        if (mainFboStatus !== gl.FRAMEBUFFER_COMPLETE || bloomFboStatus !== gl.FRAMEBUFFER_COMPLETE) {
+          throw new Error(
+            `Post-processing FBO incomplete (main=0x${mainFboStatus.toString(16)}, bloom=0x${bloomFboStatus.toString(16)})`
+          );
         }
-      );
 
-      const composer = new EffectComposer(this.renderer, renderTarget);
-      composer.setPixelRatio(dpr);
-      composer.setSize(w, h);
-
-      const renderPass = new RenderPass(this.scene, this.camera);
-      composer.addPass(renderPass);
-
-      // 精选 Bloom 参数：阈值 0.96 确保圣诞树身、雪裙、金属丝带与六面照片绝不泛白糊光，仅高亮星心与礼花绽放精致辉光
-      const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.30, 0.46, 0.96);
-      composer.addPass(bloomPass);
-
-      const outputPass = new OutputPass();
-      composer.addPass(outputPass);
-
-      this.composer = composer;
-      this.renderPass = renderPass;
-      this.bloomPass = bloomPass;
-      this.outputPass = outputPass;
-      this.usePostProcessing = true;
+        this.composer = candidateComposer;
+        this.renderPass = renderPass;
+        this.bloomPass = bloomPass;
+        this.outputPass = outputPass;
+        this.usePostProcessing = true;
+      } else {
+        console.warn('[CubeScene] 当前移动 GPU 不支持半浮点后处理 FBO，已自动启用原生直接渲染保障清晰显示。');
+      }
     } catch (postErr) {
       console.warn('[CubeScene] 后处理管线初始化失败，已自动降级为原生直接渲染：', postErr);
+      try {
+        this.renderer.setRenderTarget(null);
+      } catch {
+        // ignore
+      }
       renderTarget?.dispose();
-      this.composer?.dispose();
+      candidateComposer?.dispose();
       this.composer = null;
       this.renderPass = null;
       this.bloomPass = null;
@@ -1122,8 +1151,8 @@ export class CubeScene {
     };
 
     this._onResize = () => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+      const w = Math.max(this.canvas?.clientWidth || window.innerWidth || 0, 0);
+      const h = Math.max(this.canvas?.clientHeight || window.innerHeight || 0, 0);
       if (w < 1 || h < 1) return;
       const dpr = this._getRenderPixelRatio();
       const prevDefault = this.defaultDistance || this.baseDesktopDistance;
@@ -1153,13 +1182,32 @@ export class CubeScene {
         this.dissolveUniforms.uPixelRatio.value = dpr;
       }
     };
+
+    this._onContextLost = (e) => {
+      e.preventDefault();
+      this._contextLost = true;
+      console.warn('[CubeScene] WebGL 渲染上下文丢失（webglcontextlost）');
+      this.onContextLost?.();
+    };
+
+    this._onContextRestored = () => {
+      this._contextLost = false;
+      console.info('[CubeScene] WebGL 渲染上下文已恢复（webglcontextrestored）');
+      this._onResize();
+      this.onContextRestored?.();
+    };
+
     this.canvas.addEventListener('pointerdown', this._onPointerDown);
     window.addEventListener('pointermove', this._onPointerMove);
     window.addEventListener('pointerup', this._onPointerUp);
     window.addEventListener('pointercancel', this._onPointerUp);
     this.canvas.addEventListener('wheel', this._onWheel, { passive: false });
     this.canvas.addEventListener('dblclick', this._onDoubleClick);
+    this.canvas.addEventListener('webglcontextlost', this._onContextLost, false);
+    this.canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
     window.addEventListener('resize', this._onResize);
+    window.addEventListener('orientationchange', this._onResize);
+    window.visualViewport?.addEventListener('resize', this._onResize);
   }
 
   /**
@@ -1532,6 +1580,7 @@ export class CubeScene {
     this.camera.lookAt(0, this._lookAtY, 0);
   }
   update(rawDt) {
+    if (this._contextLost) return;
     const dt = Math.min(Math.max(rawDt, 0.0005), 0.05);
     this.elapsed += dt;
 
@@ -1749,8 +1798,11 @@ export class CubeScene {
     window.removeEventListener('pointercancel', this._onPointerUp);
     this.canvas.removeEventListener('wheel', this._onWheel);
     this.canvas.removeEventListener('dblclick', this._onDoubleClick);
+    this.canvas.removeEventListener('webglcontextlost', this._onContextLost, false);
+    this.canvas.removeEventListener('webglcontextrestored', this._onContextRestored, false);
     window.removeEventListener('resize', this._onResize);
-
+    window.removeEventListener('orientationchange', this._onResize);
+    window.visualViewport?.removeEventListener('resize', this._onResize);
     for (const face of this.faces) {
       face.foilMat?.dispose();
     }

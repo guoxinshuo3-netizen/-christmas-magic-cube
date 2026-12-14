@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createSoftGlowTexture, createStarburstTexture } from './christmas-textures.js';
+import { createSoftGlowTexture, createStarburstTexture } from './christmas-textures.js?v=20261214-1';
 
 const MAX_FILAMENTS = 10;
 

@@ -3,7 +3,7 @@ import {
   createFramedPhotoTexture,
   createPhotoCardBackFoilTextures,
   createCardHaloTexture,
-} from './christmas-textures.js';
+} from './christmas-textures.js?v=20261214-1';
 
 export const MAX_ORBIT_PHOTOS = 36;
 export const DEFAULT_ORBIT_COUNT = 6;
@@ -416,7 +416,11 @@ export class FloatingPhotoOrbit {
         }));
 
     const count = sourceList.length;
-    const texSize = count > 10 ? 512 : 1024;
+    const isMobile =
+      typeof window !== 'undefined' &&
+      ((typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
+        Math.min(window.innerWidth || 0, window.innerHeight || 0) <= 768);
+    const texSize = isMobile ? (count > 12 ? 384 : 512) : (count > 10 ? 512 : 1024);
     const layout = computeSpiralConstellationLayout(count);
 
     const prevFocus = this.focusedIndex;
@@ -494,7 +498,11 @@ export class FloatingPhotoOrbit {
   updateSinglePhoto(cardIndex, imageOrNull, { fitMode = 'cover', caption = '' } = {}) {
     const card = this.cards[cardIndex];
     if (!card) return;
-    const texSize = this.cards.length > 10 ? 512 : 1024;
+    const isMobile =
+      typeof window !== 'undefined' &&
+      ((typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
+        Math.min(window.innerWidth || 0, window.innerHeight || 0) <= 768);
+    const texSize = isMobile ? (this.cards.length > 12 ? 384 : 512) : (this.cards.length > 10 ? 512 : 1024);
     const nextTex = createFramedPhotoTexture(imageOrNull || null, {
       faceIndex: cardIndex,
       fitMode,

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>圣夜奇境礼盒 · NOËL MAGIC CUBE</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='50%25' cy='45%25' r='55%25'%3E%3Cstop offset='0%25' stop-color='%23fff6cf'/%3E%3Cstop offset='55%25' stop-color='%23f5c86b'/%3E%3Cstop offset='100%25' stop-color='%23b87922'/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%23190b10'/%3E%3Cpath d='M32 6 L38.5 25.5 L58 32 L38.5 38.5 L32 58 L25.5 38.5 L6 32 L25.5 25.5 Z' fill='url(%23g)'/%3E%3Ccircle cx='32' cy='32' r='3.5' fill='%23fffbe6'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./style.css?v=20261214-1" />
   <script type="importmap">
     {
       "imports": {
@@ -339,10 +339,33 @@
       if (window.location.protocol === 'file:') {
         var guard = document.getElementById('file-protocol-guard');
         if (guard) guard.classList.remove('hidden');
+        return;
       }
+      window.__NOEL_BOOT_OK__ = false;
+      function showBootFallback(msg) {
+        if (window.__NOEL_BOOT_OK__) return;
+        var banner = document.getElementById('toast-banner');
+        var title = document.getElementById('toast-title');
+        var body = document.getElementById('toast-message');
+        var pill = document.getElementById('status-pill');
+        var st = document.getElementById('status-text');
+        if (title) title.textContent = '3D 场景加载未完成';
+        if (body) body.textContent = msg;
+        if (banner) banner.classList.remove('hidden');
+        if (pill) pill.dataset.state = 'error';
+        if (st) st.textContent = '场景加载异常';
+      }
+      window.__NOEL_BOOT_FAIL__ = function () {
+        showBootFallback('3D 脚本模块加载失败，可能是旧缓存未刷新或当前内置浏览器版本过旧。请尝试下拉刷新页面，或点击右上角改用系统浏览器（Safari / Chrome）打开。');
+      };
+      window.setTimeout(function () {
+        if (!window.__NOEL_BOOT_OK__) {
+          showBootFallback('3D 场景脚本响应超时，可能是网络较慢或手机内置浏览器不支持 ES ImportMap。请刷新重试，或改用系统浏览器（Safari / Chrome）打开。');
+        }
+      }, 9000);
     })();
   </script>
 
-  <script type="module" src="./src/main.js?v=20261213-3"></script>
+  <script type="module" src="./src/main.js?v=20261214-1" onerror="window.__NOEL_BOOT_FAIL__ && window.__NOEL_BOOT_FAIL__()"></script>
 </body>
 </html>

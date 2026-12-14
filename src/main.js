@@ -1,8 +1,8 @@
-import { CubeScene } from './cube-scene.js';
-import { HandTracker } from './hand-tracker.js';
-import { ChristmasSoundFX } from './sound-fx.js';
-import { LocalPhotoStore, MAX_STORED_PHOTOS, loadImageElement } from './photo-store.js';
-import { createDefaultCardPreviewUrl } from './christmas-textures.js';
+import { CubeScene } from './cube-scene.js?v=20261214-1';
+import { HandTracker } from './hand-tracker.js?v=20261214-1';
+import { ChristmasSoundFX } from './sound-fx.js?v=20261214-1';
+import { LocalPhotoStore, MAX_STORED_PHOTOS, loadImageElement } from './photo-store.js?v=20261214-1';
+import { createDefaultCardPreviewUrl } from './christmas-textures.js?v=20261214-1';
 
 const ORBIT_PRESET_LABELS = [
   '星轨 01 · 主视觉',
@@ -20,6 +20,7 @@ function getOrbitLabel(index) {
   return `星轨 ${String(index + 1).padStart(2, '0')}`;
 }
 if (window.location.protocol !== 'file:') {
+  window.__NOEL_BOOT_OK__ = true;
   initApp();
 }
 
@@ -151,7 +152,18 @@ function initApp() {
     ensureAudioUnlocked();
     soundFX.playPhotoFocus(isFocused);
   };
-
+  cubeScene.onContextLost = () => {
+    updateStatusPill('error', '3D 渲染上下文中断');
+    showToast(
+      '3D 画面暂时中断',
+      '当前手机浏览器回收了 WebGL 显存，正在尝试自动恢复；如未恢复请点击刷新页面。',
+      0
+    );
+  };
+  cubeScene.onContextRestored = () => {
+    hideToast();
+    updateStatusPill('idle', state.cameraRunning ? '摄像头追踪中' : '手动体验模式');
+  };
   const photoStore = new LocalPhotoStore();
   let customPhotos = []; // [{ id, blob, fileName, caption, previewUrl, imageEl }]
   let folderPhotos = []; // [{ key, name, url, caption, imageEl }]

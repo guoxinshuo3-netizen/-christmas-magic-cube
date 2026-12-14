@@ -3,6 +3,19 @@ import * as THREE from 'three';
 const TEX_SIZE = 1024;
 const SERIF_FONT = '"Palatino Linotype", "Book Antiqua", "Georgia", "Times New Roman", serif';
 
+function isMobileViewport() {
+  if (typeof window === 'undefined') return false;
+  const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  return coarse || Math.min(window.innerWidth || 0, window.innerHeight || 0) <= 768;
+}
+
+function getPreferredTexSize(requestedSize) {
+  if (Number.isFinite(requestedSize) && requestedSize > 0) {
+    return Math.max(128, Math.min(TEX_SIZE, Math.round(requestedSize)));
+  }
+  return isMobileViewport() ? 512 : TEX_SIZE;
+}
+
 function makeCanvas(size = TEX_SIZE) {
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -10,10 +23,55 @@ function makeCanvas(size = TEX_SIZE) {
   return { canvas, ctx: canvas.getContext('2d') };
 }
 
+function makeScaledCanvas(outputSize = getPreferredTexSize(), logicalSize = TEX_SIZE) {
+  const safeOut = Math.max(128, Math.round(outputSize || logicalSize));
+  const { canvas, ctx } = makeCanvas(safeOut);
+  if (safeOut !== logicalSize) {
+    const scale = safeOut / logicalSize;
+    ctx.scale(scale, scale);
+  }
+  return { canvas, ctx };
+}
+
+/**
+ * 兼容全版本 Safari / iOS / 微信 X5 / 安卓 WebView 的圆角矩形路径绘制（避免旧浏览器缺少 ctx.roundRect 抛错）
+ */
+function traceRoundedRect(ctx, x, y, w, h, radii = 0) {
+  let tl = 0;
+  let tr = 0;
+  let br = 0;
+  let bl = 0;
+  if (Array.isArray(radii)) {
+    tl = Number(radii[0]) || 0;
+    tr = Number(radii[1] ?? radii[0]) || 0;
+    br = Number(radii[2] ?? radii[0]) || 0;
+    bl = Number(radii[3] ?? radii[1] ?? radii[0]) || 0;
+  } else {
+    const r = Number(radii) || 0;
+    tl = tr = br = bl = r;
+  }
+  const maxR = Math.min(w, h) * 0.5;
+  tl = Math.max(0, Math.min(tl, maxR));
+  tr = Math.max(0, Math.min(tr, maxR));
+  br = Math.max(0, Math.min(br, maxR));
+  bl = Math.max(0, Math.min(bl, maxR));
+
+  ctx.moveTo(x + tl, y);
+  ctx.lineTo(x + w - tr, y);
+  if (tr > 0) ctx.quadraticCurveTo(x + w, y, x + w, y + tr);
+  ctx.lineTo(x + w, y + h - br);
+  if (br > 0) ctx.quadraticCurveTo(x + w, y + h, x + w - br, y + h);
+  ctx.lineTo(x + bl, y + h);
+  if (bl > 0) ctx.quadraticCurveTo(x, y + h, x, y + h - bl);
+  ctx.lineTo(x, y + tl);
+  if (tl > 0) ctx.quadraticCurveTo(x, y, x + tl, y);
+  ctx.closePath();
+}
+
 function toTexture(canvas, { srgb = true, repeat = false, anisotropy = 8 } = {}) {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.anisotropy = anisotropy;
+  tex.anisotropy = isMobileViewport() ? Math.min(anisotropy, 4) : anisotropy;
   if (repeat) {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
@@ -251,9 +309,10 @@ function drawArcText(ctx, text, cx, cy, radius, startAngle, endAngle, {
  *    - roughnessMap: 丝绒底面哑光(0.76) vs 暗纹提花丝光(0.42) vs 漆面边沿(0.28)
  */
 export function createVelvetDamaskTextures() {
-  const albedo = makeCanvas(TEX_SIZE);
-  const bump = makeCanvas(TEX_SIZE);
-  const rough = makeCanvas(TEX_SIZE);
+  const outSize = getPreferredTexSize();
+  const albedo = makeScaledCanvas(outSize);
+  const bump = makeScaledCanvas(outSize);
+  const rough = makeScaledCanvas(outSize);
 
   const actx = albedo.ctx;
   const bctx = bump.ctx;
@@ -365,9 +424,10 @@ export function createVelvetDamaskTextures() {
  *     并在切换「红金暖夜」与「极光冰雪」主题时无延迟平滑过渡色相！）
  */
 export function createFaceEmblemTextures(faceId) {
-  const albedo = makeCanvas(TEX_SIZE);
-  const bump = makeCanvas(TEX_SIZE);
-  const emissive = makeCanvas(TEX_SIZE);
+  const outSize = getPreferredTexSize();
+  const albedo = makeScaledCanvas(outSize);
+  const bump = makeScaledCanvas(outSize);
+  const emissive = makeScaledCanvas(outSize);
 
   const ctx = albedo.ctx;
   const bctx = bump.ctx;
@@ -1043,10 +1103,11 @@ export function createFaceEmblemTextures(faceId) {
  * 3) 1024×1024 香槟金菱格暗纹丝绸内壁贴图组（拆开后每一面内侧皆如高定首饰盒）
  */
 export function createInnerSilkTextures() {
-  const albedo = makeCanvas(TEX_SIZE);
-  const bump = makeCanvas(TEX_SIZE);
-  const rough = makeCanvas(TEX_SIZE);
-  const emissive = makeCanvas(TEX_SIZE);
+  const outSize = getPreferredTexSize();
+  const albedo = makeScaledCanvas(outSize);
+  const bump = makeScaledCanvas(outSize);
+  const rough = makeScaledCanvas(outSize);
+  const emissive = makeScaledCanvas(outSize);
 
   const ctx = albedo.ctx;
   const bctx = bump.ctx;
@@ -1255,7 +1316,7 @@ export function createRibbonTextures() {
  * 5) 底部霜雪魔法星阵光环 1024×1024 贴图
  */
 export function createFrostHaloTexture() {
-  const { canvas, ctx } = makeCanvas(TEX_SIZE);
+  const { canvas, ctx } = makeScaledCanvas(getPreferredTexSize());
   const cx = 512;
   const cy = 512;
 
@@ -1583,7 +1644,7 @@ function drawDefaultChristmasCard(ctx, x, y, w, h, faceIndex) {
     ctx.fillRect(hx + 36, hy - 82, 50, 50);
     ctx.fillStyle = '#3c1d17';
     ctx.beginPath();
-    ctx.roundRect(hx - 22, hy - 66, 44, 74, [22, 22, 0, 0]);
+    traceRoundedRect(ctx, hx - 22, hy - 66, 44, 74, [22, 22, 0, 0]);
     ctx.fill();
     // 窗棂
     ctx.strokeStyle = '#663426';
@@ -1950,7 +2011,7 @@ export function renderFramedPhotoCanvas(imageOrNull, {
 
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect(winX, winY, winW, winH, winRadius);
+  traceRoundedRect(ctx, winX, winY, winW, winH, winRadius);
   ctx.clip();
 
   if (hasImage) {
@@ -1974,7 +2035,11 @@ export function renderFramedPhotoCanvas(imageOrNull, {
         bgH = bgW / srcAspect;
       }
       ctx.save();
-      ctx.filter = 'blur(26px) brightness(0.76) saturate(0.92)';
+      try {
+        ctx.filter = 'blur(26px) brightness(0.76) saturate(0.92)';
+      } catch {
+        // 忽略旧版移动浏览器不支持 ctx.filter 的情况
+      }
       ctx.drawImage(imageOrNull, winX + (winW - bgW) * 0.5, winY + (winH - bgH) * 0.5, bgW, bgH);
       ctx.restore();
       ctx.fillStyle = 'rgba(18, 12, 10, 0.22)';
@@ -2033,7 +2098,7 @@ export function renderFramedPhotoCanvas(imageOrNull, {
   ctx.strokeStyle = 'rgba(202, 162, 90, 0.58)';
   ctx.lineWidth = 2.6;
   ctx.beginPath();
-  ctx.roundRect(winX - 1, winY - 1, winW + 2, winH + 2, winRadius + 1);
+  traceRoundedRect(ctx, winX - 1, winY - 1, winW + 2, winH + 2, winRadius + 1);
   ctx.stroke();
   ctx.restore();
 
@@ -2070,9 +2135,9 @@ export function createFramedPhotoTexture(imageOrNull, {
   faceIndex = 0,
   fitMode = 'cover',
   caption = '',
-  size = TEX_SIZE,
+  size = null,
 } = {}) {
-  const safeSize = size === 512 ? 512 : TEX_SIZE;
+  const safeSize = getPreferredTexSize(size);
   const canvas = renderFramedPhotoCanvas(imageOrNull, {
     faceSpec,
     faceIndex,
@@ -2093,9 +2158,10 @@ export function createDefaultCardPreviewUrl(faceIndex = 0, size = 256) {
  *    与丝绒底纹分层叠加，36 张卡片全局共享 1 套纹理，零额外显存且随双主题平滑过渡！
  */
 export function createPhotoCardBackFoilTextures() {
-  const albedo = makeCanvas(TEX_SIZE);
-  const bump = makeCanvas(TEX_SIZE);
-  const emissive = makeCanvas(TEX_SIZE);
+  const outSize = getPreferredTexSize();
+  const albedo = makeScaledCanvas(outSize);
+  const bump = makeScaledCanvas(outSize);
+  const emissive = makeScaledCanvas(outSize);
 
   const ctx = albedo.ctx;
   const bctx = bump.ctx;
@@ -2227,7 +2293,7 @@ export function createCardHaloTexture() {
     ctx.strokeStyle = `rgba(255, 248, 224, ${layer.alpha})`;
     ctx.lineWidth = 6;
     ctx.beginPath();
-    ctx.roundRect(layer.pad, layer.pad, size - layer.pad * 2, size - layer.pad * 2, layer.r);
+    traceRoundedRect(ctx, layer.pad, layer.pad, size - layer.pad * 2, size - layer.pad * 2, layer.r);
     ctx.stroke();
     ctx.restore();
   }
